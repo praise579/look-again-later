@@ -1,0 +1,143 @@
+# MVP 规格：阅读位置记忆
+
+解决：在在线文档里读了一段时间、关掉网页，再打开时找回"刚才读到哪"。
+
+依据见 `docs/research/` 三份报告。**每个设计决策挂到具体发现上，并标注置信度**（硬 / 弱 / 空白）。
+
+## 成功指标
+
+**再定向时间**（`GLOSSARY.md`）：从页面可交互起，到读者重新找到上次阅读句子所耗的时间。**唯一指标。**
+
+起止点口径：
+- 起点 = 恢复动作完成，或判定恢复失败
+- 终点 = 用户**首次主动滚动**（滚轮 / 键盘 / 触控）。任何程序性 `scrollTo` 不计入
+- 未滚动就离开页面 → 记作**删失**（censored），保留在样本里，不丢弃
+
+不采用"总阅读时长"作指标：Mark, Gudith & Klocke（2008）表明被打断的人可能读得更快，时长会把"更快但更累"误读成改善。
+
+## 范围
+
+**只做位置**（MVP 档 a）。"读到哪"与"读完没"的桥接留作后续分支，本规格不设计其数据结构。
+
+**自用 MV3 扩展，Chrome 优先**。不建选项页、onboarding、隐私政策，不进商店审核。
+
+## 技术选型（已定）
+
+| 项 | 选择 | 理由 / 代价 |
+|---|---|---|
+| 构建 | Vite 7 + TypeScript | Vite 8 已迁 Rolldown（`rolldownOptions`），生态在迁移期 |
+| manifest | 手搓 `public/manifest.json` + `publicDir` | `@crxjs/vite-plugin` dev 模式**强注 background SW** + `web_accessible_resources:["**/*"]`，违反零 SW |
+| 产物格式 | IIFE 单入口 | `content_scripts.type="module"` **静默失效**，运行时才炸 |
+| 后台 | **无 service worker** | content script 可直接用 `chrome.storage.local`，只需 `permissions:["storage"]` |
+| 类型 | `@types/chrome` | `chrome-types` 无 `get<T>` 泛型，重载交叉出 `Promise & void`，strict 下 `TS2339/TS2558` |
+| 单测 | vitest + jsdom（纯函数）+ browser mode（几何） | jsdom 的 `caretPositionFromPoint`/`elementFromPoint`/`Range.getBoundingClientRect` **全部 undefined**，几何值恒 0；happy-dom 同样补不上 |
+| 对照页 | vite dev 服务（localhost） | 避开 `file://` 需手动勾"允许访问文件网址" |
+
+## 数据结构
+
+```ts
+type Anchor = {
+  tag: string;        // 最近块级元素标签名
+  id: string | null;  // 该元素 id
+  probe: string;      // 块开头 48 字文本指纹（空白归一化）
+  frac: number;       // 视口顶部在该块内的相对位置 0..1
+};
+```
+
+**存储键 = 页面键**：去掉 hash 的完整 URL，保留 query。
+**值**：`{ anchor: Anchor, savedAt: number }`，一个页面只存最新位置（多标签页互相覆盖，接受）。
+
+## 五个分支与验收条件
+
+每个特性一个 `feat/` 分支，合并前必须全绿。
+
+### `feat/01-scaffold`
+
+脚手架与构建产物。
+
+**验收**：`pnpm build` 出 `dist/content.js`（IIFE、0 个 `import`）+ `dist/manifest.json`；在 chrome://extensions 加载后无报错，宿主页面注入成功（能打印一行日志即算过）。
+
+### `feat/02-anchor`
+
+锚点算法。`caretPositionFromPoint(cx, cy)` → 向上找最近 block 祖先 → 生成 `Anchor`；恢复时 `id` 优先，否则同 tag 内 `textContent` 以 `probe` **前 32 字**唯一前缀匹配；多处命中视为失败。
+
+**验收**：
+- 纯函数（`probeOf` 空白归一化、`pageKey` 去 hash、`nearestBlock` 上溯）单测覆盖
+- 几何部分用 browser mode 断言：视口 1280×800 → 420×900、字号 16→22px、正文上方插入 1200px 内容，三种破坏下恢复位置偏差 < 50px
+
+### `feat/03-storage`
+
+双写存储。滚动中每 ~500ms 异步写 `chrome.storage.local`；`pagehide` 与 `visibilitychange→hidden` 里**同步写 `localStorage`** 保命。恢复时取两者较新者。
+
+**验收**：正常关标签页、崩溃（`chrome://crash`）、浏览器重启三种情况下，位置都能取回。
+
+### `feat/04-restore`
+
+恢复逻辑与位置线索。
+
+- `document-start` 设 `history.scrollRestoration='manual'`
+- 恢复时机：`pageshow` **与** `popstate` 各一次 + `ResizeObserver` 监听正文长高，**最多重试 3 秒**，超时放弃
+- 匹配成功 → **静默恢复**，左边距一条淡出竖线（`.lal-cue`）标记"你上次读到这里"
+- 匹配失败 → **不跳转**，右下角提示"上次读到「…前 32 字…」"，点击才跳
+- 加载时 URL 带 hash → **hash 优先，不恢复**
+- 监听 `pushState`/`replaceState`/`popstate`，URL 变化视为新页面：先存旧页，再试恢复新页
+
+**验收**：三个真实验证站点全部通过（见下）。
+
+### `feat/05-harness`
+
+对照页 + 埋点。
+
+**验收**：对照页含三种破坏场景与 `overflow:auto` 容器；2×2 变体（恢复 vs 不恢复 × 加/不加前文片段）**只在此页实现**，生产 content script 不含前文片段代码；扩展把每次恢复的再定向时间写入 `localStorage`，附只读展示页。
+
+## 验证站点
+
+| 站点 | 形态 | 要验的点 |
+|---|---|---|
+| `hello-agents.datawhale.cc/#/` | hash 路由 SPA | hash 优先不恢复；history 监听 |
+| `kaisery.github.io/trpl-zh-cn/` | mdBook 静态站 | 基线场景 |
+| `docs.opensearch.org.cn/docs/latest/` | 多版本前缀长文档 | 长页面恢复精度 |
+
+**至少一个站点的正文在 `overflow:auto` 的 div 里**——这是实测四组合全归零的必挂场景，必须亲自过。
+
+## 会咬人的怪癖（合并前逐条核对）
+
+1. `history.scrollRestoration='manual'` **只对 reload 生效**，back/forward 仍会恢复，必须自己在 `pageshow`/`popstate` 后覆盖
+2. `scrollend` 到 Safari 26.2 才有，用 `scroll` + 去抖兜底
+3. `overflow:auto` div 容器浏览器**一律不恢复**，必须自己找容器写 `scrollTop`
+4. `elementFromPoint` / `caretPositionFromPoint` 会被 fixed 侧栏截胡，取点须避开或过滤 `elementsFromPoint`
+5. 内容晚到（rAF / 50ms 后撑高）→ UA 恢复彻底失效，且规范说的"周期性重试"**实测未兑现**
+6. `caretPositionFromPoint` Safari 26.2 才有，老 Safari 回退 `caretRangeFromPoint`（返回 `Range`）
+7. iOS 上 `pagehide` 可能完全不发，只有 `visibilitychange→hidden` 可靠
+8. Text Fragments **只写不读**（`:~:` 加载时被剥离），只能做导出分享
+9. SPA 与你抢 `history.state` / `scrollTop`（VitePress 写 `scrollPosition`，Next.js 导航时置 0），恢复必须晚于站点 effect
+10. `unload` 已死；`beforeunload` 不可无条件挂载
+11. `cssCodeSplit: false` 会让样式静默消失（CSS 被抽成外部文件而 manifest 未引用）
+12. manifest 的 `css` 指向不存在的文件 → **整个 content script 不注入**，无 pageerror
+13. 改代码后必须两步：chrome://extensions 刷新扩展 **+** 刷新宿主页面。只做一步永远是旧代码
+14. `<all_urls>` 与 `http://*/* + https://*/*` 安装警告文案完全相同，躲不掉
+
+## 未解决的一处调研冲突
+
+两份实测对"卸载期该用哪个事件"结论不一致：
+
+- `web-platform-capabilities.md` 第 4 节：`visibilitychange → hidden` 是唯一可靠信号，`pagehide` 在 iOS 可能不发
+- 同文件第 5 节：两者同时注册时**只有 `pagehide` 的键存活**
+
+**处置**：两个都注册，各自写**不同的键**（而非同一个键），恢复时取较新者。这样既避开"后写覆盖前写"，又不依赖单一事件的可靠性。`feat/03` 的验收须包含"两者都触发时数据不丢"。
+
+## 待验证的空白
+
+最硬的证据（Lovelace & Southall 1983，位置线索使回忆 +38%）来自**静态分页印刷文本、四分之一页精度**，外推到连续滚动长网页是**合理但未被直接验证**的类推。`feat/05` 的 2×2 对照页正是为补这个空白而建。
+
+## 合并闸门
+
+1. `feat/` 分支，合并前全绿
+2. 一个可跑的检查（锚点算法单测，覆盖三种破坏场景）
+3. 真实站点手工验证 3 个
+4. `/code-review` 对照本规格的"会咬人的怪癖"清单
+5. squash merge 到 `main`
+
+## 代码纪律
+
+ponytail `full`。阶梯：这需求存在吗 → 本仓库已有吗 → stdlib → 平台原生 → 已装依赖 → 一行能行吗 → 才写最小实现。刻意的简化用 `ponytail:` 注释标出天花板与升级路径。
