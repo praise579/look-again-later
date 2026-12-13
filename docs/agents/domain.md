@@ -1,51 +1,35 @@
-# Domain Docs
+# 领域文档
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+技能在探索本仓库代码前，按这里的规则消费领域文档。
 
-## Before exploring, read these
+## 探索前先读
 
-- **`GLOSSARY.md`** at the repo root, or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- 根目录 `GLOSSARY.md`：本仓库的术语，以及它明确避免的同义词。
+- `docs/adr/`：读与即将改动区域相关的 ADR。
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+文件缺失时直接继续，不必提示，也不必建议新建：缺的术语或决策在真正定下来时，由 `/domain-modeling`（经 `/grill-with-docs`、`/improve-codebase-architecture`）按需创建。
 
-## File structure
+## 文件结构
 
-Single-context repo (most repos):
+单上下文仓库：
 
 ```
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
 └── src/
 ```
 
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
+若将来根目录出现 `GLOSSARY-MAP.md`，即转为多上下文：它指向每个上下文各自的 `GLOSSARY.md`，系统级决策留在 `docs/adr/`，上下文级决策放在 `src/<context>/docs/adr/`。届时读相关的那几份。
 
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
+## 用词
 
-## Use the glossary's vocabulary
+输出里出现领域概念时——issue 标题、重构提案、假设、测试名——使用 `GLOSSARY.md` 定义的术语，别漂移到它明确避免的同义词。
 
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
+需要的概念不在术语表里，是一个信号：要么你在自造项目不用的说法（回头想想），要么确实有缺口（记下来交给 `/domain-modeling`）。
 
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
+## ADR 冲突
 
-## Flag ADR conflicts
+输出与既有 ADR 矛盾时显式点出，而不是悄悄覆盖：
 
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+> 与 ADR-0007（事件溯源订单）冲突，但值得重开，因为……

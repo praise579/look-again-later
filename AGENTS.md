@@ -4,12 +4,12 @@
 
 ### Issue tracker
 
-Issues and specs live as GitHub issues in `praise579/look-again-later`, all operations via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+GitHub Issues，一律用 `gh` CLI。读写 issue 前先读 `docs/agents/issue-tracker.md`。
 
 ### Triage labels
 
-The five default triage roles: `needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`. See `docs/agents/triage-labels.md`.
+默认五个角色标签，字符串与角色同名。打标签前读 `docs/agents/triage-labels.md`。
 
 ### Domain docs
 
-Single-context layout: one `GLOSSARY.md` at the repo root plus `docs/adr/`. See `docs/agents/domain.md`.
+领域文档（`GLOSSARY.md`、`docs/adr/`）的消费规则。探索代码库前先读 `docs/agents/domain.md`。
