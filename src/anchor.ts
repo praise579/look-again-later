@@ -1,0 +1,207 @@
+// 锚点：描述"读到哪"的复合结构，替代裸像素偏移。
+// 设计依据见 docs/adr/0001-text-anchor-over-pixel-offset.md
+
+export type Anchor = {
+  /** 最近块级元素的标签名，用于缩小恢复时的搜索范围 */
+  tag: string;
+  /** 该元素的 id；有 id 时恢复优先用它 */
+  id: string | null;
+  /** 块开头一段文本指纹，用于 id 缺失或失效时定位 */
+  probe: string;
+  /** 视口取点位置在该块内的相对位置，0..1 */
+  frac: number;
+};
+
+/** 代码块标签：文本高度重复，不适合作锚点目标 */
+const CODE_TAGS = new Set(['CODE', 'PRE', 'KBD', 'SAMP']);
+
+/** 生成 probe 时取多少字 */
+const PROBE_LENGTH = 48;
+/** 匹配 probe 时比较多少字。比生成短，容忍文档被小幅编辑 */
+const MATCH_LENGTH = 32;
+
+/** 取点 y 相对视口高度的比例。避开顶部固定导航栏 */
+export const SAMPLE_RATIO = 0.15;
+
+const BLOCK_DISPLAYS = new Set([
+  'block',
+  'list-item',
+  'table-cell',
+  'table-caption',
+  'flow-root',
+  'grid',
+  'flex',
+]);
+
+/**
+ * 优先当锚点的语义块。实测代码块（CODE/PRE）是最差的锚点目标：
+ * 文档里大量代码块以相同命令开头（`$ cargo test`、`import ...`），
+ * 前缀匹配必然多处命中，于是永远恢复失败。正文段落与标题才是稳定的。
+ */
+const PREFERRED_TAGS = new Set(['P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TD']);
+
+/**
+ * 锚点块的高度上限（视口高度的倍数）。
+ * 超过它的块（例如整页只有一个 MAIN）不能用：它的 probe 从页面开头算起，
+ * frac 也在几十万像素里取值，文档一改就完全失效。
+ */
+const MAX_BLOCK_VIEWPORTS = 4;
+
+/** 空白归一化：折叠连续空白并去首尾，让指纹不受排版影响 */
+export function normalizeText(s: string): string {
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+/** 块开头的一段文本指纹 */
+export function probeOf(el: Element): string {
+  return normalizeText(el.textContent ?? '').slice(0, PROBE_LENGTH);
+}
+
+/**
+ * 页面键：去掉 hash 的完整 URL，保留 query。
+ * 保留 query 是因为 ?lang= 这类参数确实换了正文。
+ */
+export function pageKey(href: string): string {
+  const u = new URL(href);
+  u.hash = '';
+  return u.href;
+}
+
+/** 向上找最近的块级祖先（inline 元素要上溯到它所在的块） */
+export function nearestBlock(el: Element | null): Element | null {
+  let cur: Element | null = el;
+  const view = cur?.ownerDocument.defaultView;
+  while (cur && view) {
+    const display = view.getComputedStyle(cur).display;
+    if (BLOCK_DISPLAYS.has(display)) return cur;
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+/**
+ * 取点处的文本节点所在的块级元素。
+ *
+ * 从取点元素往上走，取第一个"足够小"的语义块：
+ * - 跳过 CODE/PRE 等不可靠容器（它们的文本高度重复）
+ * - 跳过超过 MAX_BLOCK_VIEWPORTS 个视口高的容器（probe 会失去意义）
+ * 都找不到时，退回最近的块级元素。
+ */
+function blockAt(doc: Document, x: number, y: number): Element | null {
+  // Chrome 优先。Safari 26.2 之前没有这个 API，需要回退 caretRangeFromPoint
+  // （返回 Range，签名不同）——留到真正需要支持 Safari 时再加。
+  // ponytail: 只支持 Chrome 128+，加 Safari 支持时补 caretRangeFromPoint 分支
+  const pos = doc.caretPositionFromPoint?.(x, y);
+  if (!pos) return null;
+  const node = pos.offsetNode;
+  const el = node.nodeType === Node.ELEMENT_NODE
+    ? (node as Element)
+    : node.parentElement;
+
+  const view = doc.defaultView;
+  const maxHeight = view ? view.innerHeight * MAX_BLOCK_VIEWPORTS : Infinity;
+  const smallEnough = (e: Element) => e.getBoundingClientRect().height <= maxHeight;
+
+  // 先找最近的、尺寸合理的语义块
+  let cur: Element | null = el;
+  while (cur) {
+    if (PREFERRED_TAGS.has(cur.tagName) && smallEnough(cur)) return cur;
+    cur = cur.parentElement;
+  }
+
+  // 没有标准语义块时，退回最近的块级元素，但要跳过代码块：
+  // 代码块文本高度重复（同一命令、同样的 import 行），
+  // probe 前缀匹配必然多处命中，记下来也永远恢复不了。
+  cur = el;
+  while (cur && CODE_TAGS.has(cur.tagName)) cur = cur.parentElement;
+  const block = nearestBlock(cur);
+
+  // 跳过后若只剩整页级容器（实测 mdBook print.html 就是 CODE → MAIN
+  // 的 53 万像素跨度，中间没有别的块），这个页面没有可用锚点。
+  // 明确返回 null 好过记一个注定失败的锚点。
+  if (block && !smallEnough(block)) return null;
+  return block;
+}
+
+/** 元素是否落在 fixed/sticky 容器里（侧栏会截胡取点） */
+function inFloatingLayer(el: Element): boolean {
+  let cur: Element | null = el;
+  const view = el.ownerDocument.defaultView;
+  while (cur && view) {
+    const position = view.getComputedStyle(cur).position;
+    if (position === 'fixed' || position === 'sticky') return true;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+/**
+ * 记录当前阅读位置的锚点。
+ *
+ * BODY / HTML 不能当锚点：它们恒唯一命中，恢复时会静默跳到页首，
+ * 正好绕过"多处命中视为失败"的保守意图。取点落在页面空白处时返回 null。
+ */
+export function anchorAt(doc: Document, x: number, y: number): Anchor | null {
+  const block = blockAt(doc, x, y);
+  if (!block || inFloatingLayer(block)) return null;
+  if (block === doc.body || block === doc.documentElement) return null;
+
+  const rect = block.getBoundingClientRect();
+  if (rect.height <= 0) return null;
+
+  // frac 可以略微越界：caretPositionFromPoint 返回的是"最近的 caret 位置"，
+  // 在行首行尾会吸附到相邻行。实测 opensearch 的 LI 出现 -0.23、
+  // hello-agents 的 H3 出现 -0.17，都只是吸附，不是取错块。
+  // 夹到 [0,1] 即可，真正的错误取块会由 probe 匹配失败挡住。
+  const raw = (y - rect.top) / rect.height;
+  const frac = Math.min(1, Math.max(0, raw));
+
+  return {
+    tag: block.tagName,
+    id: block.id || null,
+    probe: probeOf(block),
+    frac,
+  };
+}
+
+/**
+ * 找锚点指向的块。
+ * id 命中直接用；否则在同 tag 元素里找文本以 probe 前 MATCH_LENGTH 字开头者，
+ * 且必须唯一命中——多处命中视为失败，宁可不恢复也不跳到错位置。
+ */
+export function findBlock(doc: Document, anchor: Anchor): Element | null {
+  if (anchor.id) {
+    const byId = doc.getElementById(anchor.id);
+    if (byId) return byId;
+  }
+
+  const prefix = anchor.probe.slice(0, MATCH_LENGTH);
+  if (!prefix) return null;
+
+  let matches: Element[] = [];
+  try {
+    matches = [...doc.querySelectorAll(anchor.tag)].filter(el =>
+      normalizeText(el.textContent ?? '').startsWith(prefix),
+    );
+  } catch {
+    return null;
+  }
+
+  return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+/**
+ * 把锚点滚到视口。cy 是取点位置在视口内的 y，
+ * 恢复后块内 frac 处应对齐到同一 cy。
+ */
+export function scrollToAnchor(doc: Document, anchor: Anchor, cy: number): boolean {
+  const block = findBlock(doc, anchor);
+  if (!block) return false;
+
+  const rect = block.getBoundingClientRect();
+  if (rect.height <= 0) return false;
+
+  const delta = rect.top + rect.height * anchor.frac - cy;
+  doc.defaultView?.scrollBy(0, delta);
+  return true;
+}

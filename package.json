@@ -4,12 +4,17 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "PLAYWRIGHT_BROWSERS_PATH=.playwright vitest run --config vitest.browser.config.ts",
+    "verify": "npm run build && npm test && npm run test:browser"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.12",
+    "@vitest/browser-playwright": "^5.1.2",
     "jsdom": "^31.3.0",
+    "playwright": "^1.66.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.8",
     "vitest": "^5.1.2"

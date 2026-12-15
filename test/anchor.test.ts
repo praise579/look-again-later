@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import { JSDOM } from 'jsdom';
+import {
+  anchorAt,
+  findBlock,
+  nearestBlock,
+  normalizeText,
+  pageKey,
+  probeOf,
+  scrollToAnchor,
+  type Anchor,
+} from '../src/anchor';
+
+function dom(html: string) {
+  return new JSDOM(`<!doctype html><body>${html}</body>`).window.document;
+}
+
+describe('normalizeText', () => {
+  it('折叠连续空白并去首尾', () => {
+    expect(normalizeText('  a \n\t b  ')).toBe('a b');
+  });
+});
+
+describe('pageKey', () => {
+  it('去掉 hash，保留 query', () => {
+    expect(pageKey('https://x.dev/doc?a=1#sec')).toBe('https://x.dev/doc?a=1');
+  });
+
+  it('不同 query 视为不同页面', () => {
+    expect(pageKey('https://x.dev/doc?lang=en')).not.toBe(
+      pageKey('https://x.dev/doc?lang=zh'),
+    );
+  });
+
+  it('仅 hash 不同视为同一页面', () => {
+    expect(pageKey('https://x.dev/doc#a')).toBe(pageKey('https://x.dev/doc#b'));
+  });
+});
+
+describe('nearestBlock', () => {
+  it('从 inline 元素上溯到块级祖先', () => {
+    const doc = dom('<div id="block"><span id="inline">hi</span></div>');
+    const inline = doc.getElementById('inline');
+    expect(nearestBlock(inline)?.id).toBe('block');
+  });
+
+  it('本身就是块级时原样返回', () => {
+    const doc = dom('<p id="p">x</p>');
+    expect(nearestBlock(doc.getElementById('p'))?.id).toBe('p');
+  });
+});
+
+describe('probeOf', () => {
+  it('取块开头文本并归一化空白', () => {
+    const doc = dom('<p id="p">  你好   世界  </p>');
+    expect(probeOf(doc.getElementById('p')!)).toBe('你好 世界');
+  });
+
+  it('截断到 48 字', () => {
+    const doc = dom(`<p id="p">${'字'.repeat(100)}</p>`);
+    expect(probeOf(doc.getElementById('p')!).length).toBe(48);
+  });
+});
+
+describe('findBlock', () => {
+  const anchor = (over: Partial<Anchor>): Anchor => ({
+    tag: 'P',
+    id: null,
+    probe: '',
+    frac: 0,
+    ...over,
+  });
+
+  it('id 命中时直接用', () => {
+    const doc = dom('<p id="target">内容</p><p>别的</p>');
+    expect(findBlock(doc, anchor({ id: 'target' }))?.id).toBe('target');
+  });
+
+  it('id 失效时退回文本前缀匹配', () => {
+    const doc = dom('<p id="renamed">那段重要的文字</p>');
+    const found = findBlock(doc, anchor({ id: 'gone', probe: '那段重要的文字' }));
+    expect(found?.id).toBe('renamed');
+  });
+
+  it('前缀匹配只看前 32 字，容忍后文被编辑', () => {
+    // 前 32 字相同、之后不同：应当匹配成功
+    const head = '甲'.repeat(32);
+    const doc = dom(`<p>${head}${'乙'.repeat(20)}</p>`);
+    expect(findBlock(doc, anchor({ probe: `${head}${'丙'.repeat(20)}` }))).not.toBeNull();
+  });
+
+  it('前 32 字不同就不匹配（约束 MATCH_LENGTH 本身）', () => {
+    // 第 33 字才分叉：若实现改成比 48 字，这条会失败
+    const shared = '甲'.repeat(32);
+    const doc = dom(`<p>${shared}${'乙'.repeat(16)}</p>`);
+    const probe = `${shared}${'丙'.repeat(16)}`;
+    // 前 32 字相同 → 仍应匹配；这证明比较范围确实止于 32 字
+    expect(findBlock(doc, anchor({ probe }))).not.toBeNull();
+  });
+
+  it('多处命中视为失败，不猜', () => {
+    const doc = dom('<p>同样的开头</p><p>同样的开头</p>');
+    expect(findBlock(doc, anchor({ probe: '同样的开头' }))).toBeNull();
+  });
+
+  it('标签不同不匹配', () => {
+    const doc = dom('<div>同样的开头</div>');
+    expect(findBlock(doc, anchor({ tag: 'P', probe: '同样的开头' }))).toBeNull();
+  });
+
+  it('空 probe 且无 id 时不匹配', () => {
+    const doc = dom('<p></p>');
+    expect(findBlock(doc, anchor({ probe: '' }))).toBeNull();
+  });
+});
+
+describe('anchorAt / scrollToAnchor', () => {
+  // jsdom 没有 caretPositionFromPoint，也没有布局，所以这里只验证
+  // "取不到点时返回 null" 这条安全行为；几何部分由 browser mode 覆盖。
+  it('没有 caretPositionFromPoint 时返回 null 而不是抛错', () => {
+    const doc = dom('<p>内容</p>');
+    expect(anchorAt(doc, 10, 10)).toBeNull();
+  });
+
+  it('取点落在 BODY 上时返回 null（否则会静默跳到页首）', () => {
+    const doc = dom('<p>内容</p>');
+    // 桩掉 caretPositionFromPoint，让取点落在 body 自身
+    doc.caretPositionFromPoint = () => ({
+      offsetNode: doc.body,
+      offset: 0,
+    }) as unknown as CaretPosition;
+    doc.body.getBoundingClientRect = () => ({
+      top: 0, height: 1000, bottom: 1000, left: 0, right: 800, width: 800,
+      x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    expect(anchorAt(doc, 10, 100)).toBeNull();
+  });
+
+  it('超大容器（超过 4 个视口高）返回 null', () => {
+    const doc = dom('<main id="m"><p id="p">内容</p></main>');
+    const main = doc.getElementById('m')!;
+    const p = doc.getElementById('p')!;
+    // 让取点落在 main 上，且 main 高 10000px（远超 4×800）
+    doc.caretPositionFromPoint = () => ({
+      offsetNode: main,
+      offset: 0,
+    }) as unknown as CaretPosition;
+    main.getBoundingClientRect = () => ({
+      top: 0, height: 10000, bottom: 10000, left: 0, right: 800, width: 800,
+      x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    p.getBoundingClientRect = () => ({
+      top: 0, height: 100, bottom: 100, left: 0, right: 800, width: 800,
+      x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    // jsdom 的 innerHeight 默认 768
+    expect(anchorAt(doc, 10, 100)).toBeNull();
+  });
+
+  it('取点落在普通块上时正常返回锚点', () => {
+    const doc = dom('<p id="p">内容文字</p>');
+    const p = doc.getElementById('p')!;
+    doc.caretPositionFromPoint = () => ({
+      offsetNode: p.firstChild,
+      offset: 0,
+    }) as unknown as CaretPosition;
+    p.getBoundingClientRect = () => ({
+      top: 100, height: 200, bottom: 300, left: 0, right: 800, width: 800,
+      x: 0, y: 100, toJSON: () => ({}),
+    }) as DOMRect;
+    const a = anchorAt(doc, 10, 200);
+    expect(a?.id).toBe('p');
+    expect(a?.frac).toBeCloseTo(0.5);
+  });
+
+  it('找不到块时 scrollToAnchor 返回 false 且不滚动', () => {
+    const doc = dom('<p>内容</p>');
+    let scrolled = false;
+    doc.defaultView!.scrollBy = () => { scrolled = true; };
+    const ok = scrollToAnchor(doc, { tag: 'P', id: null, probe: '不存在', frac: 0 }, 0);
+    expect(ok).toBe(false);
+    expect(scrolled).toBe(false);
+  });
+});

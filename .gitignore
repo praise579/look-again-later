@@ -1,7 +1,9 @@
-node_modules/
-dist/
-.npm-cache/
-.browsers/
 *.log
 .DS_Store
+.browsers/
+.npm-cache/
+.playwright/
+.vitest/
+dist/
 images/
+node_modules/
