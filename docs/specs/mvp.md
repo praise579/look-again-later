@@ -55,7 +55,11 @@ type Anchor = {
 
 脚手架与构建产物。
 
-**验收**：`pnpm build` 出 `dist/content.js`（IIFE、0 个 `import`）+ `dist/manifest.json`；在 chrome://extensions 加载后无报错，宿主页面注入成功（能打印一行日志即算过）。
+**验收**：
+- `npm run build` 出 `dist/content.js`（IIFE、0 个 `import`）+ `dist/manifest.json`，由 `test/build.test.ts` 自动校验
+- `npm test` 全绿
+- `scripts/verify-inject.mjs` 用 `Extensions.loadUnpacked` 加载 `dist/`，读到页面上的注入标记
+- 手动在 chrome://extensions 加载后无报错
 
 ### `feat/02-anchor`
 

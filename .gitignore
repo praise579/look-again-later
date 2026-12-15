@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.npm-cache/
+.browsers/
+*.log
+.DS_Store
+images/
