@@ -46,6 +46,25 @@ describe('pageKey', () => {
     expect(ch1).not.toBe(ch4);
   });
 
+  it('hash 路由的 ?id= 小节参数不算页面身份', () => {
+    // docsify 的小节链接形如
+    //   #/./chapter7/第七章...?id=_71-框架整体架构设计
+    //   #/./chapter7/第七章...?id=_711-为何需要自建Agent框架
+    // ?id= 是章内小节锚点。把它算进页面键，同一章每个小节都会得到
+    // 不同的键，重开时永远对不上——实测用户就是这样一直"没有已存位置"。
+    const a = pageKey('https://doc.dev/#/./chapter7/%E7%AC%AC%E4%B8%83%E7%AB%A0?id=_71');
+    const b = pageKey('https://doc.dev/#/./chapter7/%E7%AC%AC%E4%B8%83%E7%AB%A0?id=_711');
+    const c = pageKey('https://doc.dev/#/./chapter7/%E7%AC%AC%E4%B8%83%E7%AB%A0');
+    expect(a).toBe(b);
+    expect(a).toBe(c);
+  });
+
+  it('hash 路由的 ?id= 去掉后仍与其它章节区分', () => {
+    const ch7 = pageKey('https://doc.dev/#/./chapter7/%E4%B8%83?id=_71');
+    const ch8 = pageKey('https://doc.dev/#/./chapter8/%E5%85%AB?id=_81');
+    expect(ch7).not.toBe(ch8);
+  });
+
   it('hash 路由站点的默认路由与首页区分开', () => {
     expect(pageKey('https://doc.dev/#/')).not.toBe(
       pageKey('https://doc.dev/#/./chapter4/第四章'),
@@ -165,6 +184,45 @@ describe('anchorAt / scrollToAnchor', () => {
       x: 0, y: 0, toJSON: () => ({}),
     }) as DOMRect;
     expect(anchorAt(doc, 10, 100)).toBeNull();
+  });
+
+  it('语义块过大时退回取点所在的块，而不是拒绝采样', () => {
+    // 实测 hello-agents 的 ARTICLE#main 有 58469px 高（整章正文），
+    // 取点落在 CODE 上。原实现跳过代码块后只剩 ARTICLE，
+    // 因超过 4 个视口而被拒绝——于是整章都不保存，用户永远
+    // "没有已存位置"。正确做法是退回取点所在的块。
+    const doc = dom(`
+      <article id="main">
+        <pre id="pre"><code id="code">npm install foo</code></pre>
+      </article>
+    `);
+    const article = doc.getElementById('main')!;
+    const code = doc.getElementById('code')!;
+
+    // 整章容器：58469px，远超 4 个视口
+    article.getBoundingClientRect = () => ({
+      top: 0, height: 58469, bottom: 58469, left: 0, right: 800, width: 800,
+      x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect;
+    // 代码块：高度可控。PRE 是 CODE 的块级祖先，也要给矩形——
+    // 否则它的高度为 0，会被"块高度为 0"那条规则拒掉。
+    const rect = {
+      top: 300, height: 120, bottom: 420, left: 0, right: 800, width: 800,
+      x: 0, y: 300, toJSON: () => ({}),
+    } as DOMRect;
+    code.getBoundingClientRect = () => rect;
+    doc.getElementById('pre')!.getBoundingClientRect = () => rect;
+
+    doc.caretPositionFromPoint = () => ({
+      offsetNode: code.firstChild,
+      offset: 0,
+    }) as unknown as CaretPosition;
+
+    const a = anchorAt(doc, 10, 320);
+    expect(a).not.toBeNull();
+    // PRE 是 CODE 的块级祖先，是最近的可用块
+    expect(a?.tag).toBe('PRE');
+    expect(a?.probe).toContain('npm install foo');
   });
 
   it('超大容器（超过 4 个视口高）返回 null', () => {

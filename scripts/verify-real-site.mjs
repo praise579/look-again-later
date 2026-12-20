@@ -33,10 +33,16 @@ if (!CFT) {
   process.exit(2);
 }
 
-const targetUrl = process.argv[2]
-  ?? 'https://hello-agents.datawhale.cc/#/./chapter4/%E7%AC%AC%E5%9B%9B%E7%AB%A0%20%E6%99%BA%E8%83%BD%E4%BD%93%E7%BB%8F%E5%85%B8%E8%8C%83%E5%BC%8F%E6%9E%84%E5%BB%BA';
+const BASE = 'https://hello-agents.datawhale.cc/';
+const CHAPTERS = {
+  ch4: `${BASE}#/./chapter4/%E7%AC%AC%E5%9B%9B%E7%AB%A0%20%E6%99%BA%E8%83%BD%E4%BD%93%E7%BB%8F%E5%85%B8%E8%8C%83%E5%BC%8F%E6%9E%84%E5%BB%BA`,
+  ch7: `${BASE}#/./chapter7/%E7%AC%AC%E4%B8%83%E7%AB%A0%20%E6%9E%84%E5%BB%BA%E4%BD%A0%E7%9A%84Agent%E6%A1%86%E6%9E%B6`,
+  ch8: `${BASE}#/./chapter8/%E7%AC%AC%E5%85%AB%E7%AB%A0%20%E8%AE%B0%E5%BF%86%E4%B8%8E%E6%A3%80%E7%B4%A2`,
+};
 
-const profile = mkdtempSync(join(tmpdir(), 'lal-real-'));
+const targetUrl = process.argv[2] ?? CHAPTERS.ch7;
+
+let profile = mkdtempSync(join(tmpdir(), 'lal-real-'));
 const launch = () => chromium.launchPersistentContext(profile, {
   headless: true,
   executablePath: CFT,
@@ -105,6 +111,51 @@ try {
   if (after.scrollY === 0 || after.hint > 0) {
     console.log('\n=== 恢复日志（尾部）===');
     console.log(after.log.split('\n').slice(-10).join('\n'));
+  }
+  // --- 3. 多章节隔离：各存各的，互不污染 ---
+  if (!process.argv[2]) {
+    // 多章节用独立 profile：前两轮已经往当前 profile 写过位置，
+    // 复用会让第一章的期望值被上一轮的残留覆盖。
+    await ctx.close();
+    rmSync(profile, { recursive: true, force: true });
+    profile = mkdtempSync(join(tmpdir(), 'lal-real-multi-'));
+    ctx = await launch();
+    const positions = {};
+
+    // 依次访问三章，各滚到不同比例
+    const plan = [[CHAPTERS.ch4, 0.35], [CHAPTERS.ch7, 0.55], [CHAPTERS.ch8, 0.75]];
+    for (const [u, ratio] of plan) {
+      const pg = await ctx.newPage();
+      await pg.goto(u, { waitUntil: 'load', timeout: 60000 });
+      await pg.waitForTimeout(3500);
+      await pg.evaluate(r => {
+        window.scrollTo(0, Math.round(document.documentElement.scrollHeight * r));
+      }, ratio);
+      await pg.waitForTimeout(2500);
+      positions[u] = await pg.evaluate(() => Math.round(window.scrollY));
+      await pg.close();
+    }
+
+    await ctx.close();
+    ctx = await launch();
+
+    let allMatch = true;
+    const detail = [];
+    for (const [u, expected] of Object.entries(positions)) {
+      const pg = await ctx.newPage();
+      await pg.goto(u, { waitUntil: 'load', timeout: 60000 });
+      await pg.waitForTimeout(5000);
+      const got = await pg.evaluate(() => ({
+        y: Math.round(window.scrollY),
+        hint: document.querySelectorAll('.lal-hint').length,
+      }));
+      const ok = Math.abs(got.y - expected) < 150 && got.hint === 0;
+      if (!ok) allMatch = false;
+      detail.push(`${u.split('chapter')[1]?.slice(0, 2) ?? '?'}: ${expected}→${got.y}`);
+      await pg.close();
+    }
+
+    report('三个章节各自独立恢复，互不污染', allMatch, detail.join(', '));
   }
 } finally {
   await ctx.close().catch(() => {});

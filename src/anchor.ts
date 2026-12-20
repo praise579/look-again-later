@@ -80,8 +80,27 @@ export function isRouteHash(hash: string): boolean {
 
 export function pageKey(href: string): string {
   const u = new URL(href);
-  if (!isRouteHash(u.hash)) u.hash = '';
+  if (!isRouteHash(u.hash)) {
+    u.hash = '';
+    return u.href;
+  }
+
+  // hash 路由：保留章节路径，但剥掉 `?id=` 小节参数。
+  // docsify 的小节链接形如 `#/./chapter7/第七章...?id=_71-框架整体架构设计`，
+  // ?id= 是章内小节锚点。把它算进页面键，同一章每个小节都会得到不同的键，
+  // 重开时永远对不上——实测用户就是这样一直"没有已存位置"。
+  const [path, query] = u.hash.split('?');
+  u.hash = query ? stripIdParam(path ?? '', query) : (path ?? u.hash);
   return u.href;
+}
+
+/** 从 hash 的查询串里去掉 id 参数，其余参数保留 */
+function stripIdParam(path: string, query: string): string {
+  const rest = query
+    .split('&')
+    .filter(kv => kv && !kv.startsWith('id='))
+    .join('&');
+  return rest ? `${path}?${rest}` : path;
 }
 
 /** 向上找最近的块级祖先（inline 元素要上溯到它所在的块） */
@@ -126,18 +145,41 @@ function blockAt(doc: Document, x: number, y: number): Element | null {
     cur = cur.parentElement;
   }
 
-  // 没有标准语义块时，退回最近的块级元素，但要跳过代码块：
+  // 没有尺寸合理的语义块时，退回最近的块级元素，优先跳过代码块：
   // 代码块文本高度重复（同一命令、同样的 import 行），
-  // probe 前缀匹配必然多处命中，记下来也永远恢复不了。
+  // probe 前缀匹配容易多处命中。
   cur = el;
   while (cur && CODE_TAGS.has(cur.tagName)) cur = cur.parentElement;
   const block = nearestBlock(cur);
+  if (block && smallEnough(block)) return block;
 
-  // 跳过后若只剩整页级容器（实测 mdBook print.html 就是 CODE → MAIN
-  // 的 53 万像素跨度，中间没有别的块），这个页面没有可用锚点。
-  // 明确返回 null 好过记一个注定失败的锚点。
-  if (block && !smallEnough(block)) return null;
-  return block;
+  // 跳过代码块后只剩整章级容器（实测 hello-agents 的 ARTICLE#main
+  // 有 58469px 高，mdBook 的 MAIN 有 53 万像素）——这类块不能当锚点：
+  // probe 从章节开头算起，frac 在几万像素里取值，文档一改就失效。
+  //
+  // 但**不能因此拒绝采样**：拒绝意味着整章都不保存，用户重开时
+  // 永远"没有已存位置"。实测这就是反复失败的真正原因。
+  // 正确做法是退回取点所在的块——即使它是代码块，
+  // 只要高度可控，它就是一个可用的锚点。
+  const fallback = nearestBlock(el);
+  if (fallback && smallEnough(fallback)) {
+    info('blockAt 退回取点所在块', {
+      tag: fallback.tagName,
+      id: fallback.id || null,
+      height: Math.round(fallback.getBoundingClientRect().height),
+      skippedContainer: block?.tagName ?? null,
+    });
+    return fallback;
+  }
+
+  warn('blockAt 拒绝：取点所在块也过大', {
+    tag: fallback?.tagName ?? null,
+    id: fallback?.id || null,
+    height: fallback ? Math.round(fallback.getBoundingClientRect().height) : null,
+    limit: Math.round(maxHeight),
+    caretOn: el?.tagName ?? null,
+  });
+  return null;
 }
 
 /** 元素是否落在 fixed/sticky 容器里（侧栏会截胡取点） */
@@ -160,11 +202,26 @@ function inFloatingLayer(el: Element): boolean {
  */
 export function anchorAt(doc: Document, x: number, y: number): Anchor | null {
   const block = blockAt(doc, x, y);
-  if (!block || inFloatingLayer(block)) return null;
-  if (block === doc.body || block === doc.documentElement) return null;
+  if (!block) {
+    // 每条拒绝路径都记原因，否则只能看到"取不到锚点"，
+    // 分不清是结构不受支持还是取点落空。实测排查时这点很关键。
+    warn('anchorAt 拒绝：找不到可用的块', { x, y });
+    return null;
+  }
+  if (inFloatingLayer(block)) {
+    warn('anchorAt 拒绝：块在浮动层里', { tag: block.tagName, id: block.id || null });
+    return null;
+  }
+  if (block === doc.body || block === doc.documentElement) {
+    warn('anchorAt 拒绝：块是 BODY/HTML', { tag: block.tagName });
+    return null;
+  }
 
   const rect = block.getBoundingClientRect();
-  if (rect.height <= 0) return null;
+  if (rect.height <= 0) {
+    warn('anchorAt 拒绝：块高度为 0', { tag: block.tagName, id: block.id || null });
+    return null;
+  }
 
   // frac 可以略微越界：caretPositionFromPoint 返回的是"最近的 caret 位置"，
   // 在行首行尾会吸附到相邻行。实测 opensearch 的 LI 出现 -0.23、
