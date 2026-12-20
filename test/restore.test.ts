@@ -96,6 +96,24 @@ describe('restore', () => {
     }
   });
 
+  it('hash 路由站点的章节 hash 不阻止恢复', async () => {
+    installChrome({ anchor, savedAt: 1 });
+    const p = seedParagraph('target');
+    stubRect(p, 600, 200);
+    const scrolled: number[] = [];
+    window.scrollBy = ((_x: number, y: number) => { scrolled.push(y); }) as typeof window.scrollBy;
+
+    // docsify 的章节 URL 形如 #/./chapter4/第四章
+    window.location.hash = '#/./chapter4/第四章';
+    try {
+      const { restore } = await loadModule();
+      expect(await restore('k')).toBe('restored');
+      expect(scrolled.length).toBeGreaterThan(0);
+    } finally {
+      window.location.hash = '';
+    }
+  });
+
   it('hash 是 #/ 时仍恢复（hash 路由站点的默认路由）', async () => {
     installChrome({ anchor, savedAt: 1 });
     const p = seedParagraph('target');

@@ -60,12 +60,27 @@ export function probeOf(el: Element): string {
 }
 
 /**
- * 页面键：去掉 hash 的完整 URL，保留 query。
- * 保留 query 是因为 ?lang= 这类参数确实换了正文。
+ * 页面键：标识"同一个阅读位置"。
+ *
+ * 规则：
+ * - 保留 query：`?lang=` 这类参数确实换了正文
+ * - **hash 路由站点的 hash 要保留**：docsify / VuePress 用 `#/` 后的路径
+ *   区分章节，整本书共用同一个 pathname。剥掉 hash 会让所有章节共用一个键，
+ *   在第四章读到的位置被存到站点根，重开首页时拿着别的章节的锚点去找，
+ *   必然失败（实测 hello-agents.datawhale.cc 就是这个症状）。
+ * - 普通锚点（`#section`）要剥掉：同一篇文档内的跳转不算换页
+ *
+ * 判据：hash 以 `#/` 或 `#!` 开头视为路由，否则视为锚点。
  */
+export function isRouteHash(hash: string): boolean {
+  // `#/` 与 `#!` 是路由形态；空 hash 与 `#section` 是锚点形态。
+  // docsify 的默认路由 `#/` 也属于路由形态。
+  return hash.startsWith('#/') || hash.startsWith('#!');
+}
+
 export function pageKey(href: string): string {
   const u = new URL(href);
-  u.hash = '';
+  if (!isRouteHash(u.hash)) u.hash = '';
   return u.href;
 }
 

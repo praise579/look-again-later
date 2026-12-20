@@ -32,8 +32,24 @@ describe('pageKey', () => {
     );
   });
 
-  it('仅 hash 不同视为同一页面', () => {
+  it('仅 hash 不同视为同一页面（普通锚点）', () => {
     expect(pageKey('https://x.dev/doc#a')).toBe(pageKey('https://x.dev/doc#b'));
+  });
+
+  it('hash 路由站点的不同章节是不同的页面', () => {
+    // 实测 hello-agents.datawhale.cc（docsify）的整本书都用 #/ 后的路径
+    // 区分章节。剥掉 hash 会让所有章节共用一个键：
+    // 在第四章读到的位置会被存到站点根，重开首页时拿着别的章节的锚点去找，
+    // 必然失败——用户看到提示条但点了没用。
+    const ch1 = pageKey('https://doc.dev/#/./chapter1/第一章');
+    const ch4 = pageKey('https://doc.dev/#/./chapter4/第四章');
+    expect(ch1).not.toBe(ch4);
+  });
+
+  it('hash 路由站点的默认路由与首页区分开', () => {
+    expect(pageKey('https://doc.dev/#/')).not.toBe(
+      pageKey('https://doc.dev/#/./chapter4/第四章'),
+    );
   });
 });
 

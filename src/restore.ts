@@ -1,4 +1,4 @@
-import { findBlock, scrollToAnchor, SAMPLE_RATIO } from './anchor';
+import { findBlock, isRouteHash, scrollToAnchor, SAMPLE_RATIO } from './anchor';
 import type { Anchor } from './anchor';
 import { info, warn } from './log';
 import { loadSaved } from './store';
@@ -119,11 +119,13 @@ export async function restore(pageKey: string): Promise<'restored' | 'hinted' | 
   info('restore 开始', { pageKey: pageKey.slice(-60), hash: location.hash || '(无)' });
 
   // hash 优先：用户点了锚点链接，意图明确，不覆盖。
-  // 但要排除 hash 路由站点的默认路由（docsify 的 `#/`、`#`）：
-  // 那不是锚点意图，而是站点的路由形态。实测 hello-agents 文档站
-  // 的 URL 恒为 `.../#/`，按原规则会永远跳过恢复。
-  if (location.hash && location.hash !== '#' && location.hash !== '#/') {
-    info('restore 跳过：URL 带 hash', location.hash);
+  //
+  // 但 hash 路由站点（docsify / VuePress）的 hash 是**页面身份**，
+  // 不是锚点意图。它们的 URL 形如 `#/./chapter4/第四章`，
+  // 按"带 hash 就跳过"会让整本书永远不恢复。
+  // 判据与 pageKey 共用 isRouteHash，两处必须一致。
+  if (location.hash && !isRouteHash(location.hash)) {
+    info('restore 跳过：URL 带锚点 hash', location.hash);
     return 'skipped';
   }
 
