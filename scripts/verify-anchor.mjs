@@ -5,7 +5,12 @@
 //
 // 用 Playwright 而不是手写 CDP：本机 CDP 在导航后 Runtime.evaluate
 // 长期不可用（见 docs/research/local-verification-env.md）。
-// Playwright 自带的 chromium 支持 --load-extension。
+//
+// 注意：这个脚本**不加载扩展**，它把 src/anchor.ts 的算法内联到页面里跑，
+// 只验证算法在真实 DOM 上是否成立，不验证扩展接线。
+// 扩展相关的验证看 scripts/verify-inject.mjs 与 verify-storage.mjs，
+// 那两个必须用 Chrome for Testing（Playwright 自带 chromium 会忽略
+// --load-extension）。
 
 import { chromium } from 'playwright';
 import { existsSync } from 'node:fs';

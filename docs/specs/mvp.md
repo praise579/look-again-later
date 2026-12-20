@@ -81,7 +81,13 @@ type Anchor = {
 
 双写存储。滚动中每 ~500ms 异步写 `chrome.storage.local`；`pagehide` 与 `visibilitychange→hidden` 里**同步写 `localStorage`** 保命。恢复时取两者较新者。
 
-**验收**：正常关标签页、崩溃（`chrome://crash`）、浏览器重启三种情况下，位置都能取回。
+**验收**：`npm run verify:storage` 全绿——正常关标签页、崩溃（`SIGKILL`）、浏览器重启三种情况下位置都能取回。
+
+**实现中确认的事实**（已写入 `docs/research/local-verification-env.md`）：
+
+- content script 在隔离世界，页面的 `evaluate` 读不到它的 `window` 属性，也读不到 `chrome.storage`。跨世界通信只能走 DOM（`data-*` 属性）。
+- 验证崩溃场景必须**先清掉 `lal:r:*` 保命键**再 `SIGKILL`，否则保命写会掩盖主存储的失败。变异测试证实过这一点。
+- 重启场景做不到同等隔离（`ctx.close()` 仍会触发卸载写），那条用例只验证"能取回"，"只靠主存储"由崩溃用例负责。
 
 ### `feat/04-restore`
 

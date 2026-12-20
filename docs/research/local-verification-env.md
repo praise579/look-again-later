@@ -100,3 +100,55 @@ Playwright 的 CDP session 连的是 page target，**调不到 `Extensions.loadU
 mdBook 站点上按"可滚动且高度差 >100px"找容器，命中的是 `MDBOOK-SIDEBAR-SCROLLBOX`（侧栏），不是正文。正文在普通文档流里。
 
 这印证了调研的警告：**找滚动容器不能只靠启发式，还要按视口占比排序**，否则会认错容器。feat/04 实现恢复时必须处理。
+
+## content script 在隔离世界，页面 evaluate 看不到它的 window
+
+content script 跑在 isolated world，`window.foo = ...` 设的属性，页面的
+`page.evaluate()` 读不到（那个跑在 MAIN world）。同理 `chrome.storage`
+在页面侧也是 `undefined`。
+
+**跨世界通信只能走 DOM**：content script 把结果写到
+`document.documentElement.dataset.lalSaved`，验证脚本读这个属性。
+`data-*` 属性是两个世界共享的。
+
+`feat/02` 里曾观察到 `chrome.runtime` 为 `false`，同一个原因。
+
+## Playwright 自带 chromium 会忽略 --load-extension
+
+实测同一份代码：
+
+| 浏览器 | `--load-extension` 结果 |
+|---|---|
+| Playwright 自带 chromium | `data-lal-injected` 为 **null**，扩展不加载 |
+| Chrome for Testing（`executablePath`） | `data-lal-injected` 为 **"1"**，扩展加载 |
+
+**跑真实扩展验证必须显式指定 `executablePath` 指向 Chrome for Testing。**
+`feat/02` 的 `verify-anchor.mjs` 内联了算法、不依赖扩展，所以当时没暴露这个问题。
+
+## 崩溃场景必须隔离两个存储层
+
+`feat/03` 双写存储，验证"崩溃后能取回"时如果不清掉 `localStorage`
+的保命键，保命数据会掩盖主存储的失败——变异测试证实了这点：
+把主存储写成空锚点后，崩溃用例照样 PASS。
+
+正确做法：崩溃前删掉所有 `lal:r:*` 键，再用 `SIGKILL` 杀掉浏览器进程
+（不给卸载事件机会），这样只剩 `chrome.storage.local` 在起作用。
+
+重启场景做不到同等隔离：`ctx.close()` 仍会触发卸载写，把保命键补回来。
+那条用例因此只验证"重启后能取回"，"只靠主存储"由崩溃用例负责。
+
+## 验证脚本不要制造滚动
+
+`feat/03` 的验证脚本最初在 `readSaved` 里 `scrollBy(0, 1)` 来"触发刷新"。
+后果：新页面加载后这个滚动会把**页首**位置写进存储，覆盖掉要验证的数据，
+于是崩溃/重启用例拿到 `p2` 而不是 `p50`——**测试假绿**。
+
+正确做法：让 content script 在加载时只**发布**已有状态（只读），
+不采样、不写入。采样只由真实滚动触发。
+
+## 断言必须比较身份，不能只判非空
+
+`Boolean(after?.anchor)` 这种断言在两种存储都写数据时永远为真。
+变异实验：把主存储写成空锚点后，崩溃用例照样 PASS。
+
+改成比较 `anchor.id` 前后是否一致，变异立刻变红。

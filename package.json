@@ -6,7 +6,8 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "test:browser": "PLAYWRIGHT_BROWSERS_PATH=.playwright vitest run --config vitest.browser.config.ts",
-    "verify": "npm run build && npm test && npm run test:browser"
+    "verify": "npm run build && npm test && npm run test:browser",
+    "verify:storage": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-storage.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
