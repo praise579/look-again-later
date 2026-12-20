@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadSaved, saveMain, saveRescue, type Saved } from '../src/store';
 
 // 用真实的 localStorage（jsdom 提供），chrome.storage.local 用内存桩。
@@ -55,7 +55,11 @@ describe('saveMain', () => {
     (globalThis as unknown as { chrome: unknown }).chrome = {
       storage: { local: { set: async () => { throw new Error('quota'); }, get: async () => ({}) } },
     };
+    // 失败时 store 会打一行 console.debug，这里静音避免污染测试输出
+    const spy = vi.spyOn(console, 'debug').mockImplementation(() => {});
     await expect(saveMain('k', savedAt(1))).resolves.toBeUndefined();
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
   });
 });
 

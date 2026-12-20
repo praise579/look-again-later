@@ -191,6 +191,47 @@ export function findBlock(doc: Document, anchor: Anchor): Element | null {
 }
 
 /**
+ * 找真正在滚的容器，且必须**确实包含目标块**。
+ *
+ * 实测文档站常把正文放在 overflow:auto 的 div 里（Docusaurus/VitePress），
+ * 浏览器对这些容器一律不恢复，window.scrollBy 也滚不动它们。
+ *
+ * 但只按"可滚动距离 × 视口占比"挑会认错容器：opensearch 文档站上
+ * 唯一符合条件的容器是 NAV#site-nav（导航侧栏），滚它正文不动。
+ * 所以加一条硬约束——容器必须是目标块的祖先。
+ */
+function scrollingContainer(doc: Document, block: Element): Element {
+  const view = doc.defaultView;
+  const fallback = doc.scrollingElement ?? doc.documentElement;
+  if (!view) return fallback;
+
+  let best: Element = fallback;
+  let bestScore = 0;
+
+  for (const el of doc.querySelectorAll('*')) {
+    if (!el.contains(block)) continue;
+    // BODY / HTML 不算独立容器：标准模式下文档滚动由 scrollingElement
+    // 负责，给 BODY 设 scrollTop 是静默无效的。
+    // 实测 docsify 站点给 BODY 加了 overflow-y:auto，按分数会选中它，
+    // 于是恢复时滚了 BODY，window.scrollY 始终为 0。
+    if (el === doc.body || el === doc.documentElement) continue;
+    const overflowY = view.getComputedStyle(el).overflowY;
+    if (overflowY !== 'auto' && overflowY !== 'scroll') continue;
+    const scrollable = el.scrollHeight - el.clientHeight;
+    if (scrollable < 100) continue;
+
+    const rect = el.getBoundingClientRect();
+    const visible = Math.max(0, Math.min(rect.bottom, view.innerHeight) - Math.max(rect.top, 0));
+    const score = scrollable * (visible / Math.max(1, view.innerHeight));
+    if (score > bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  return best;
+}
+
+/**
  * 把锚点滚到视口。cy 是取点位置在视口内的 y，
  * 恢复后块内 frac 处应对齐到同一 cy。
  */
@@ -201,7 +242,20 @@ export function scrollToAnchor(doc: Document, anchor: Anchor, cy: number): boole
   const rect = block.getBoundingClientRect();
   if (rect.height <= 0) return false;
 
+  const container = scrollingContainer(doc, block);
+  const isDocument = container === doc.scrollingElement || container === doc.documentElement;
+
+  // 容器内滚动时，cy 要换算成相对容器顶部的坐标：
+  // rect.top 是相对视口的，而容器自身可能不在视口顶部。
+  const originY = isDocument ? 0 : container.getBoundingClientRect().top;
   const delta = rect.top + rect.height * anchor.frac - cy;
-  doc.defaultView?.scrollBy(0, delta);
+
+  if (isDocument) {
+    doc.defaultView?.scrollBy(0, delta);
+  } else {
+    // 块的视口坐标减去容器视口顶部，得到块在容器坐标系里的位置
+    const targetInContainer = rect.top + rect.height * anchor.frac - originY - (cy - originY);
+    container.scrollTop += targetInContainer;
+  }
   return true;
 }

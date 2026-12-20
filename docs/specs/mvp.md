@@ -100,7 +100,25 @@ type Anchor = {
 - 加载时 URL 带 hash → **hash 优先，不恢复**
 - 监听 `pushState`/`replaceState`/`popstate`，URL 变化视为新页面：先存旧页，再试恢复新页
 
-**验收**：三个真实验证站点全部通过（见下）。
+**验收**：`npm run verify:restore` 全绿（7 项）——静默恢复到同一段、位置线索出现、hash 优先、匹配失败不跳转只提示、SPA 路由变化按新页面处理。
+
+**三个真实验证站点实测通过**（滚到页面 45% 处，关标签页再打开）：
+
+| 站点 | 离开 | 回来 |
+| --- | --- | --- |
+| `hello-agents.datawhale.cc`（docsify hash 路由 SPA） | 3849px | 3849px |
+| `docs.opensearch.org.cn`（长文档） | 775px | 775px |
+| `kaisery.github.io/trpl-zh-cn`（mdBook） | 1456px | 1461px |
+
+**实现中确认的事实**：
+
+- **事件时序是 DCL → load → pageshow**（实测 1ms / 2ms / 2ms）。`pageshow` 不会早于 `DOMContentLoaded`，所以只挂 `pageshow` 监听即可，**不要在 `start()` 里再补一次**——补了会恢复两次、画出两条线索。
+- **SPA 路由必须由主世界的探针拦截**。隔离世界里包装 `history.pushState` 只影响隔离世界自己的对象，页面调用的仍是原生函数（实测页面里 `history.pushState` 仍是 `[native code]`）。所以 `probe.js` 以 `world: "MAIN"` 注入，只负责把路由变化派发成 DOM 自定义事件。
+- **`history.scrollRestoration = 'manual'` 要在模块顶层设**，不能放在 `start()` 里（那时已是 `DOMContentLoaded`）。
+- **`overflow:auto` 容器必须单独处理**：浏览器对这些容器一律不恢复，`window.scrollBy` 也滚不动。按"可滚动距离 × 视口占比"挑容器，避免选中侧栏。
+- **位置线索样式**：左边距 2px 宽、`currentColor` 35% 不透明度、1.5 秒后淡出并移除节点。
+- **用户先滚动则放弃恢复**：恢复窗口内用户自己滚了，说明意图明确，不再抢滚动权。
+- **hash 场景落在 hash 目标之后一两段是正常的**：浏览器把 `#p5` 滚到视口顶部，采样点在视口 15% 处。断言应验证"没跳到已存位置"，不是"正好落在 p5"。
 
 ### `feat/05-harness`
 

@@ -152,3 +152,81 @@ content script 跑在 isolated world，`window.foo = ...` 设的属性，页面�
 变异实验：把主存储写成空锚点后，崩溃用例照样 PASS。
 
 改成比较 `anchor.id` 前后是否一致，变异立刻变红。
+
+## pageshow 在 document_start 下会错过
+
+`run_at: document_start` 时 `readyState` 是 `loading`，`start()` 被推迟到
+`DOMContentLoaded` 才执行。但 `pageshow` 在 `DOMContentLoaded` **之前**就
+触发过了，此时监听器还没注册。
+
+**症状**：恢复完全没生效，`scrollY` 恒为 0，既没有线索也没有提示，
+但 `dataset.lalSaved` 有值（说明 `start()` 确实跑了）。
+
+**修法**：在 `start()` 里主动调用一次恢复，不能只依赖 `pageshow` 事件。
+
+## Playwright 每次 launchPersistentContext 要复用同一个目录
+
+`chrome.storage.local` 存在 profile 目录里。验证脚本若每次 `launch()` 都
+传一个新的临时目录，重开后就读不到上次的数据——**看起来像恢复失败，
+其实是存储根本没持久化**。
+
+同一场景内的多次 launch 必须传同一个目录。
+
+## 隔离世界拦不到页面的 history 调用
+
+content script 默认在隔离世界，那里包装 `history.pushState` 只影响隔离世界
+自己的 `history` 对象。页面调用的仍是原生函数——实测页面里
+`history.pushState.toString()` 仍是 `[native code]`，
+`hasOwnProperty('pushState')` 为 `false`。
+
+**后果**：SPA 文档站的 pushState 路由完全监听不到，只剩 popstate。
+
+**解法**：再加一个 `world: "MAIN"` 的 content script（`probe.js`），它能看到
+真实的 `History.prototype`，包装后把路由变化派发成 DOM 自定义事件，
+隔离世界监听那个事件。主世界拿不到 `chrome.storage`，所以探针只转发、不存储。
+
+验证方式：在页面里读 `history.pushState.toString()`，应不再是 `[native code]`。
+
+## iife 不接受多入口
+
+`build.rollupOptions.output.format: 'iife'` 配多个 `input` 会直接报错
+（`multiple inputs are not supported when output.codeSplitting is false`）。
+两个产物要用 `ENTRY` 环境变量分两次构建：
+
+```
+ENTRY=content vite build && ENTRY=probe vite build --emptyOutDir false
+```
+
+## 事件时序实测
+
+`DOMContentLoaded` → `load` → `pageshow`，实测约 1ms / 2ms / 2ms。
+`pageshow` **不会**早于 `DOMContentLoaded`，所以不必为它补一次主动调用。
+
+## 真实站点的三个容器陷阱
+
+`scrollToAnchor` 找滚动容器时，`overflow:auto` 的启发式在真实站点上三次认错：
+
+1. **侧栏**：opensearch 文档站上唯一符合"可滚动且高度差 >100"的是
+   `NAV#site-nav`，按分数选中它，滚它正文不动。
+   → 加硬约束：容器必须是目标块的祖先。
+2. **BODY**：docsify 站点给 `BODY` 加了 `overflow-y:auto`（`sticky` 类），
+   分数最高。但标准模式下文档滚动由 `scrollingElement`（HTML）负责，
+   给 BODY 设 `scrollTop` 是**静默无效**的，`window.scrollY` 始终为 0。
+   → 排除 `BODY` / `HTML`，它们不算独立容器。
+3. **mdBook 的侧栏**：`MDBOOK-SIDEBAR-SCROLLBOX` 同样会盖过正文，
+   祖先约束一并解决。
+
+教训：只按"可滚动距离 × 视口占比"排序不够，必须再加"确实包含目标块"
+与"不是 body/html"两条硬约束。
+
+## hash 路由站点的默认路由
+
+`hello-agents.datawhale.cc` 的 URL 恒为 `.../#/`（docsify 的默认路由）。
+若把"URL 带 hash 就不恢复"照字面执行，这个站点永远不恢复。
+
+`#` 与 `#/` 要排除在"锚点意图"之外。
+
+## 位置线索会按时消失
+
+线索 1.5 秒后开始淡出、3 秒后从 DOM 移除。**在恢复 3 秒后才检查
+`.lal-cue` 会得到 0**，看起来像没画。验证要在加载后头 1 秒内轮询。

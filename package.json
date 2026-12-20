@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && ENTRY=content vite build && ENTRY=probe vite build --emptyOutDir false",
     "test": "vitest run",
     "test:browser": "PLAYWRIGHT_BROWSERS_PATH=.playwright vitest run --config vitest.browser.config.ts",
     "verify": "npm run build && npm test && npm run test:browser",
-    "verify:storage": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-storage.mjs"
+    "verify:storage": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-storage.mjs",
+    "verify:restore": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-restore.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

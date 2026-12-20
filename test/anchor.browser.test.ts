@@ -179,6 +179,34 @@ describe('锚点几何（真实浏览器）', () => {
     expect(blockIdAtSample()).toBe(before);
   });
 
+  it('正文在 overflow:auto 容器里时滚对容器', () => {
+    // 实测文档站常见结构：正文放在可滚动 div 里，
+    // window.scrollBy 对它们无效，必须滚容器本身。
+    document.body.innerHTML = '';
+    document.body.style.margin = '0';
+    const scroller = document.createElement('div');
+    scroller.id = 'scroller';
+    scroller.style.cssText = 'overflow-y:auto;height:600px;width:100%';
+    const inner = document.createElement('div');
+    inner.style.height = '4000px';
+    // 块放在容器深处（2000px 处），才需要真的滚动
+    const p = document.createElement('p');
+    p.id = 'target';
+    p.style.cssText = 'margin:2000px 0 0;height:200px';
+    p.textContent = '容器深处的正文';
+    inner.appendChild(p);
+    scroller.appendChild(inner);
+    document.body.appendChild(scroller);
+
+    const windowBefore = window.scrollY;
+    const ok = scrollToAnchor(document, { tag: 'P', id: 'target', probe: '容器深处的正文', frac: 0.5 }, 100);
+
+    expect(ok).toBe(true);
+    // 滚的是容器，不是 window
+    expect(scroller.scrollTop).toBeGreaterThan(1000);
+    expect(window.scrollY).toBe(windowBefore);
+  });
+
   it('固定侧栏截胡取点时返回 null，不记错位置', () => {
     buildDoc();
     const nav = document.createElement('nav');

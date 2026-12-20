@@ -1,4 +1,5 @@
 import { anchorAt, pageKey, SAMPLE_RATIO } from './anchor';
+import { restore, takeOverScrollRestoration } from './restore';
 import { loadSaved, saveMain, saveRescue, type Saved } from './store';
 
 // 滚动中采样的节流间隔。500ms 是规格值：
@@ -75,6 +76,52 @@ function rescue(source: 'pagehide' | 'hidden'): void {
   void publishSaved();
 }
 
+/**
+ * 恢复当前页面的阅读位置。
+ * 每次 SPA 路由变化都要重新做一遍：URL 变了就是另一篇文档。
+ */
+function restoreCurrent(): void {
+  void restore(currentPageKey()).then(result => {
+    if (result !== 'skipped') void publishSaved();
+  });
+}
+
+/**
+ * 监听 SPA 路由变化。
+ *
+ * pushState / replaceState 必须由主世界的 probe.js 转发：
+ * 隔离世界里包装 history 只影响隔离世界自己的对象，页面调用的
+ * 仍是原生函数（实测页面里 history.pushState 仍是 [native code]）。
+ */
+function watchRouteChanges(): void {
+  // 记住上一次的页面键。路由变化时旧键在这里，不能现取——
+  // 事件到达时 location.href 已经是新地址了。
+  let lastKey = currentPageKey();
+
+  const onRouteChange = () => {
+    const key = currentPageKey();
+    if (key === lastKey) return;
+
+    // 先用旧键把当前位置存下来，再切到新键去恢复。
+    // 顺序反了会把旧页的锚点写进新页的键。
+    const saved = sampleNow();
+    if (saved) {
+      void saveMain(lastKey, saved);
+      saveRescue(lastKey, 'hidden', saved);
+    }
+
+    lastKey = key;
+    restoreCurrent();
+  };
+
+  document.addEventListener('lal:routechange', onRouteChange);
+  window.addEventListener('popstate', onRouteChange);
+}
+
+// 必须在站点脚本之前接管。run_at 是 document_start，模块顶层此刻
+// 就执行，满足规格"document-start 设 manual"。
+takeOverScrollRestoration();
+
 function start(): void {
   window.addEventListener('scroll', onScroll, { passive: true });
   document.addEventListener('visibilitychange', () => {
@@ -82,8 +129,17 @@ function start(): void {
   });
   window.addEventListener('pagehide', () => rescue('pagehide'));
 
+  // 恢复时机：pageshow 覆盖普通加载与 bfcache 复活。
+  // 实测时序是 DCL → load → pageshow，所以 pageshow 不会早于 start()，
+  // 不需要额外补一次（补了会恢复两次、画出两条线索）。
+  // 实测 manual 只对 reload 生效，back/forward 仍会被浏览器恢复，
+  // 所以这里必须再覆盖一次。
+  window.addEventListener('pageshow', restoreCurrent);
+
+  watchRouteChanges();
+
   // 不在加载时采样。首次采样会把页首锚点写进主存储，
-  // 覆盖上次留下的位置——feat/04 的恢复就再也读不到它了。
+  // 覆盖上次留下的位置——恢复就再也读不到它了。
   // 采样只由滚动触发（docs/research/local-verification-env.md 记录过这条教训）。
   //
   // 但要把"已存的位置"发布一次，验证脚本据此确认数据还在。
