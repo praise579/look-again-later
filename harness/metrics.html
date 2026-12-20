@@ -61,6 +61,18 @@
     最多保留 200 条。用扩展的「检查视图」打开本页才能读到。
   </p>
   <p><button id="clear">清空样本</button></p>
+
+  <h2 style="font-size:18px;margin:36px 0 4px">运行日志</h2>
+  <p class="sub">
+    出问题时先看这里。日志由 content script 写在页面的
+    <code>data-lal-log</code> 属性上，随页面刷新重置。
+    在任意网页的控制台执行下面这行即可导出当前页的日志：
+  </p>
+  <pre style="padding:12px 14px;background:rgba(127,127,127,.1);border-radius:8px;overflow-x:auto;font-size:12px"><code>copy(document.documentElement.dataset.lalLog)</code></pre>
+  <p class="hint" style="margin-top:-8px">
+    日志包含：注入时的页面尺寸、每次采样的锚点、恢复的每个决策点
+    （命中 id / 命中文本 / 多处命中如何消歧 / 为什么失败）。
+  </p>
 </div>
 <script type="module" src="./metrics-page.ts"></script>
 </body>

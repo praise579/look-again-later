@@ -1,6 +1,8 @@
 // 锚点：描述"读到哪"的复合结构，替代裸像素偏移。
 // 设计依据见 docs/adr/0001-text-anchor-over-pixel-offset.md
 
+import { info, warn } from './log';
+
 export type Anchor = {
   /** 最近块级元素的标签名，用于缩小恢复时的搜索范围 */
   tag: string;
@@ -172,22 +174,63 @@ export function anchorAt(doc: Document, x: number, y: number): Anchor | null {
 export function findBlock(doc: Document, anchor: Anchor): Element | null {
   if (anchor.id) {
     const byId = doc.getElementById(anchor.id);
-    if (byId) return byId;
+    if (byId) {
+      info('findBlock 命中 id', anchor.id);
+      return byId;
+    }
+    info('findBlock: id 不存在，退回文本匹配', anchor.id);
   }
 
   const prefix = anchor.probe.slice(0, MATCH_LENGTH);
-  if (!prefix) return null;
+  if (!prefix) {
+    warn('findBlock: probe 为空，无法匹配', { tag: anchor.tag });
+    return null;
+  }
 
   let matches: Element[] = [];
   try {
     matches = [...doc.querySelectorAll(anchor.tag)].filter(el =>
       normalizeText(el.textContent ?? '').startsWith(prefix),
     );
-  } catch {
+  } catch (err) {
+    warn('findBlock: 选择器失败', { tag: anchor.tag, err });
     return null;
   }
 
-  return matches.length === 1 ? (matches[0] ?? null) : null;
+  if (matches.length === 1) {
+    info('findBlock 命中文本', { tag: anchor.tag, prefix: prefix.slice(0, 20) });
+    return matches[0] ?? null;
+  }
+
+  if (matches.length > 1) {
+    // 多处命中时消歧：文档站的侧栏目录常与正文标题文字相同，
+    // 侧栏在 fixed/sticky 容器里，正文不在。
+    // 不消歧的话这类页面永远恢复不了——实测用户看到提示条但点了没用。
+    const inFlow = matches.filter(el => !inFloatingLayer(el));
+    if (inFlow.length === 1) {
+      info('findBlock 多处命中，排除浮动层后唯一', {
+        tag: anchor.tag, matches: matches.length,
+      });
+      return inFlow[0] ?? null;
+    }
+    // 消歧后仍不唯一：宁可不跳，也不猜
+    warn('findBlock 失败：多处命中且无法消歧', {
+      tag: anchor.tag,
+      prefix: prefix.slice(0, 24),
+      matches: matches.length,
+      inFlow: inFlow.length,
+      sameTagTotal: doc.querySelectorAll(anchor.tag).length,
+    });
+    return null;
+  }
+
+  // 一处都没匹配上
+  warn('findBlock 失败：没有匹配的元素', {
+    tag: anchor.tag,
+    prefix: prefix.slice(0, 24),
+    sameTagTotal: doc.querySelectorAll(anchor.tag).length,
+  });
+  return null;
 }
 
 /**

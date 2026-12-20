@@ -98,7 +98,22 @@ describe('findBlock', () => {
     expect(findBlock(doc, anchor({ probe }))).not.toBeNull();
   });
 
-  it('多处命中视为失败，不猜', () => {
+  it('多处命中时用 frac 之外的位置信息消歧：优先取可见区内的那个', () => {
+    // 真实场景：文档站的侧栏目录与正文标题文字相同，标题又没有 id。
+    // 实测「第八章 记忆与检索」会匹配到 2 个元素，原实现直接失败，
+    // 于是永远恢复不了——用户看到提示条但点了没用。
+    //
+    // 消歧依据：正文里的那个通常在文档流中、且尺寸更大；
+    // 侧栏的通常是 fixed 容器里的短条目。
+    const doc = dom(`
+      <nav style="position:fixed"><h2>第八章 记忆与检索</h2></nav>
+      <main><h2 id="real">第八章 记忆与检索</h2></main>
+    `);
+    const found = findBlock(doc, anchor({ tag: 'H2', probe: '第八章 记忆与检索' }));
+    expect(found?.id).toBe('real');
+  });
+
+  it('多处命中且无法消歧时仍返回 null（不瞎猜）', () => {
     const doc = dom('<p>同样的开头</p><p>同样的开头</p>');
     expect(findBlock(doc, anchor({ probe: '同样的开头' }))).toBeNull();
   });

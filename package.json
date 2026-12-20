@@ -12,7 +12,8 @@
     "harness": "vite --config vite.harness.config.ts",
     "harness:build": "vite build --config vite.harness.config.ts",
     "verify:harness": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-harness.mjs",
-    "verify:metrics": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-metrics.mjs"
+    "verify:metrics": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-metrics.mjs",
+    "verify:hint-click": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-hint-click.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

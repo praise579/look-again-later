@@ -58,7 +58,21 @@ async function refresh(): Promise<void> {
 
 els.clear.addEventListener('click', async () => {
   await clearMetrics();
-  await refresh();
+  // 记一行，确认指标页本身跑起来了（出问题时能区分"没数据"与"页面没跑"）
+const diag = document.createElement('p');
+diag.style.cssText = 'color:var(--muted);font-size:12px;margin:8px 0 0';
+diag.textContent = `指标页已加载 · ${new Date().toLocaleTimeString('zh-CN', { hour12: false })} · ` +
+  `chrome.storage ${typeof globalThis.chrome?.storage?.local === 'undefined' ? '不可用（不在扩展内）' : '可用'}`;
+document.querySelector('.wrap')?.appendChild(diag);
+
+await refresh();
 });
+
+// 记一行，确认指标页本身跑起来了（出问题时能区分"没数据"与"页面没跑"）
+const diag = document.createElement('p');
+diag.style.cssText = 'color:var(--muted);font-size:12px;margin:8px 0 0';
+diag.textContent = `指标页已加载 · ${new Date().toLocaleTimeString('zh-CN', { hour12: false })} · ` +
+  `chrome.storage ${typeof globalThis.chrome?.storage?.local === 'undefined' ? '不可用（不在扩展内）' : '可用'}`;
+document.querySelector('.wrap')?.appendChild(diag);
 
 await refresh();

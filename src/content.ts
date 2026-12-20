@@ -1,4 +1,5 @@
 import { anchorAt, pageKey, SAMPLE_RATIO } from './anchor';
+import { info } from './log';
 import { beginReorientMeasure } from './metrics';
 import { restore, takeOverScrollRestoration } from './restore';
 import { loadSaved, saveMain, saveRescue, type Saved } from './store';
@@ -18,7 +19,19 @@ function sampleNow(): Saved | null {
   const x = Math.round(window.innerWidth * 0.5);
   const y = Math.round(window.innerHeight * SAMPLE_RATIO);
   const anchor = anchorAt(document, x, y);
-  if (!anchor) return null;
+  if (!anchor) {
+    // 取不到锚点很常见（取点落在空白/超大容器/代码块），
+    // 但连续取不到说明页面结构不受支持，值得记下来。
+    info('采样未取到锚点', { x, y, scrollY: Math.round(window.scrollY) });
+    return null;
+  }
+  info('采样成功', {
+    tag: anchor.tag,
+    id: anchor.id,
+    frac: Number(anchor.frac.toFixed(3)),
+    scrollY: Math.round(window.scrollY),
+    docHeight: document.documentElement.scrollHeight,
+  });
   return { anchor, savedAt: Date.now() };
 }
 
@@ -86,7 +99,9 @@ let cancelMeasure: (() => void) | null = null;
 
 function restoreCurrent(): void {
   const key = currentPageKey();
+  info('开始恢复当前页面', { url: location.href.slice(0, 100), readyState: document.readyState });
   void restore(key).then(result => {
+    info('恢复结果', result);
     // skipped 表示压根没有已存位置或 hash 优先，不是"恢复失败"，
     // 这种情况下没有"重新定向"可言，不测量。
     if (result === 'skipped') return;
@@ -171,4 +186,8 @@ if (document.readyState === 'loading') {
 }
 
 document.documentElement.dataset.lalInjected = '1';
-console.info('[look-again-later] content script 已注入');
+info('content script 已注入', {
+  url: location.href.slice(0, 100),
+  viewport: `${window.innerWidth}x${window.innerHeight}`,
+  docHeight: document.documentElement.scrollHeight,
+});

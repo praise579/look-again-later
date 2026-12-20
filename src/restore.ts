@@ -1,5 +1,6 @@
 import { findBlock, scrollToAnchor, SAMPLE_RATIO } from './anchor';
 import type { Anchor } from './anchor';
+import { info, warn } from './log';
 import { loadSaved } from './store';
 
 /**
@@ -101,6 +102,7 @@ function applyAnchor(anchor: Anchor, cy: number): { top: number; height: number 
 function attemptRestore(anchor: Anchor, cy: number): boolean {
   const applied = applyAnchor(anchor, cy);
   if (!applied) return false;
+  info('恢复成功', { top: Math.round(applied.top), height: Math.round(applied.height), scrollY: Math.round(window.scrollY) });
   showCue(applied.top, applied.height);
   return true;
 }
@@ -114,18 +116,31 @@ function attemptRestore(anchor: Anchor, cy: number): boolean {
  * - 需要一个可感知的边界标记（Dodhia & Dismukes 2008），所以画竖线
  */
 export async function restore(pageKey: string): Promise<'restored' | 'hinted' | 'skipped'> {
+  info('restore 开始', { pageKey: pageKey.slice(-60), hash: location.hash || '(无)' });
+
   // hash 优先：用户点了锚点链接，意图明确，不覆盖。
   // 但要排除 hash 路由站点的默认路由（docsify 的 `#/`、`#`）：
   // 那不是锚点意图，而是站点的路由形态。实测 hello-agents 文档站
   // 的 URL 恒为 `.../#/`，按原规则会永远跳过恢复。
   if (location.hash && location.hash !== '#' && location.hash !== '#/') {
+    info('restore 跳过：URL 带 hash', location.hash);
     return 'skipped';
   }
 
   const saved = await loadSaved(pageKey);
-  if (!saved) return 'skipped';
+  if (!saved) {
+    info('restore 跳过：没有已存位置');
+    return 'skipped';
+  }
 
   const anchor = saved.anchor;
+  info('restore 读到锚点', {
+    tag: anchor.tag,
+    id: anchor.id,
+    frac: anchor.frac,
+    probe: anchor.probe.slice(0, 24),
+    ageMs: Date.now() - saved.savedAt,
+  });
   const cy = Math.round(window.innerHeight * SAMPLE_RATIO);
   const deadline = Date.now() + RESTORE_WINDOW_MS;
 
@@ -157,9 +172,15 @@ export async function restore(pageKey: string): Promise<'restored' | 'hinted' | 
 
     const giveUp = () => {
       // 超时：块始终没出现，改为提示而不跳转
+      warn('恢复超时，改为提示', { waitedMs: RESTORE_WINDOW_MS, docHeight: document.documentElement.scrollHeight });
       showHint(anchor, () => {
+        info('用户点击提示条，再试一次');
         const applied = applyAnchor(anchor, cy);
-        if (applied) showCue(applied.top, applied.height);
+        if (applied) {
+          showCue(applied.top, applied.height);
+        } else {
+          warn('点击后仍找不到锚点——提示条无法跳转');
+        }
       });
       finish('hinted');
     };
