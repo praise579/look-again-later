@@ -1,8 +1,8 @@
 import { anchorAt, pageKey, SAMPLE_RATIO } from './anchor';
 import { info } from './log';
 import { beginReorientMeasure } from './metrics';
-import { restore, takeOverScrollRestoration } from './restore';
-import { loadSaved, saveMain, saveRescue, type Saved } from './store';
+import { restore, showHint, takeOverScrollRestoration } from './restore';
+import { loadSaved, loadSiteRecent, saveMain, saveRescue, saveSiteRecent, type Saved } from './store';
 
 // 滚动中采样的节流间隔。500ms 是规格值：
 // 更密没有意义（用户还在读同一段），更疏会丢掉最后停留的位置。
@@ -15,6 +15,7 @@ function currentPageKey(): string {
   return pageKey(location.href);
 }
 
+/** 采样当前阅读位置。只读 DOM 与视口，不写存储 */
 function sampleNow(): Saved | null {
   const x = Math.round(window.innerWidth * 0.5);
   const y = Math.round(window.innerHeight * SAMPLE_RATIO);
@@ -54,6 +55,15 @@ function persist(): void {
   const saved = sampleNow();
   if (!saved) return;
   void saveMain(currentPageKey(), saved).then(publishSaved);
+
+  // 站点级记录只在真实滚动时更新：从域名进来时据此提示上次读到哪。
+  // 不在路由变化时写——那时 DOM 与 URL 可能错位，实测会把站点根
+  // 记成"读到 DIV#app"，覆盖掉真正的阅读位置。
+  void saveSiteRecent(location.href, {
+    anchor: saved.anchor,
+    savedAt: saved.savedAt,
+    href: location.href,
+  });
 }
 
 /** 节流采样：滚动时最多每 SAMPLE_INTERVAL_MS 写一次 */
@@ -97,11 +107,40 @@ function rescue(source: 'pagehide' | 'hidden'): void {
 // 当前进行中的再定向测量。SPA 换页时要丢弃旧的，避免记到错误页上。
 let cancelMeasure: (() => void) | null = null;
 
+/**
+ * 站点根上的跨章节提示。
+ *
+ * 一个文档站常被切成很多"页面"（docsify 用 #/chapter8 区分章节），
+ * 只按页面存的话，从域名进来时什么都读不到——用户读到 8.2.1 再输入
+ * 域名会被扔回首页。
+ *
+ * 这里不自动跳：从域名进来时自动跳走可能违背用户意图（他可能就是想看
+ * 首页），所以只给一条提示，点击才过去。
+ */
+function maybeShowSiteHint(): void {
+  info('检查站点级最近位置');
+  void loadSiteRecent(location.href).then(recent => {
+    if (!recent) {
+      info('站点级最近位置不可用（无记录/已过期/就是当前页）');
+      return;
+    }
+    info('站点有更近的阅读位置', {
+      href: recent.href.slice(0, 80),
+      ageMin: Math.round((Date.now() - recent.savedAt) / 60000),
+    });
+    showHint(recent.anchor, () => {
+      location.href = recent.href;
+    });
+  });
+}
+
 function restoreCurrent(): void {
   const key = currentPageKey();
   info('开始恢复当前页面', { url: location.href.slice(0, 100), readyState: document.readyState });
   void restore(key).then(result => {
     info('恢复结果', result);
+    // 本页没有自己的记录时，看站点里是否有更近的阅读位置
+    if (result === 'skipped') maybeShowSiteHint();
     // skipped 表示压根没有已存位置或 hash 优先，不是"恢复失败"，
     // 这种情况下没有"重新定向"可言，不测量。
     if (result === 'skipped') return;
@@ -136,6 +175,9 @@ function watchRouteChanges(): void {
 
     // 先用旧键把当前位置存下来，再切到新键去恢复。
     // 顺序反了会把旧页的锚点写进新页的键。
+    //
+    // 这里必须显式传旧 href：DOM 还是旧页内容，但 location 已经是新地址。
+    // 用 location.href 会把旧页的锚点记到新页名下（实测站点记录因此失效）。
     const saved = sampleNow();
     if (saved) {
       void saveMain(lastKey, saved);

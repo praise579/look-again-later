@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadSaved, saveMain, saveRescue, type Saved } from '../src/store';
+import {
+  loadSaved,
+  loadSiteRecent,
+  saveMain,
+  saveRescue,
+  saveSiteRecent,
+  type Saved,
+} from '../src/store';
 
 // 用真实的 localStorage（jsdom 提供），chrome.storage.local 用内存桩。
 // 关键是验证"两个卸载事件各写自己的键，互不覆盖"——这是 ADR-0002 的
@@ -131,6 +138,60 @@ describe('loadSaved', () => {
 
     expect((await loadSaved('a'))?.savedAt).toBe(1000);
     expect((await loadSaved('b'))?.savedAt).toBe(2000);
+  });
+});
+
+describe('站点级最近位置（跨章节）', () => {
+  it('记录后能按站点取回', async () => {
+    const data = installChromeStub();
+    await saveSiteRecent('https://doc.dev/a', {
+      anchor: { tag: 'P', id: 'p1', probe: '内容', frac: 0.3 },
+      savedAt: Date.now() - 1000,
+      href: 'https://doc.dev/#/./chapter8/第八章',
+    });
+    const got = await loadSiteRecent('https://doc.dev/other');
+    expect(got?.href).toBe('https://doc.dev/#/./chapter8/第八章');
+    void data;
+  });
+
+  it('同一站点的不同页面共用一个站点记录，后写的覆盖先写的', async () => {
+    installChromeStub();
+    const now = Date.now();
+    await saveSiteRecent('https://doc.dev/a', { anchor, savedAt: now - 2000, href: 'https://doc.dev/#/ch1' });
+    await saveSiteRecent('https://doc.dev/b', { anchor, savedAt: now - 1000, href: 'https://doc.dev/#/ch2' });
+
+    const got = await loadSiteRecent('https://doc.dev/c');
+    expect(got?.href).toBe('https://doc.dev/#/ch2');
+  });
+
+  it('不同域名互不干扰', async () => {
+    installChromeStub();
+    const now = Date.now();
+    await saveSiteRecent('https://a.dev/x', { anchor, savedAt: now - 2000, href: 'https://a.dev/#/ch1' });
+    await saveSiteRecent('https://b.dev/x', { anchor, savedAt: now - 1000, href: 'https://b.dev/#/ch2' });
+
+    expect((await loadSiteRecent('https://a.dev/y'))?.href).toBe('https://a.dev/#/ch1');
+    expect((await loadSiteRecent('https://b.dev/y'))?.href).toBe('https://b.dev/#/ch2');
+  });
+
+  it('超过 30 天的记录不再返回', async () => {
+    installChromeStub();
+    const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    await saveSiteRecent('https://doc.dev/a', { anchor, savedAt: old, href: 'https://doc.dev/#/ch1' });
+    expect(await loadSiteRecent('https://doc.dev/b')).toBeNull();
+  });
+
+  it('29 天前的记录仍然返回', async () => {
+    installChromeStub();
+    const recent = Date.now() - 29 * 24 * 60 * 60 * 1000;
+    await saveSiteRecent('https://doc.dev/a', { anchor, savedAt: recent, href: 'https://doc.dev/#/ch1' });
+    expect((await loadSiteRecent('https://doc.dev/b'))?.href).toBe('https://doc.dev/#/ch1');
+  });
+
+  it('记录来自当前页本身时不返回（避免自己提示自己）', async () => {
+    installChromeStub();
+    await saveSiteRecent('https://doc.dev/#/ch1', { anchor, savedAt: Date.now(), href: 'https://doc.dev/#/ch1' });
+    expect(await loadSiteRecent('https://doc.dev/#/ch1')).toBeNull();
   });
 });
 

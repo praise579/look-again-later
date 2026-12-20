@@ -100,3 +100,64 @@ export async function loadSaved(pageKey: string): Promise<Saved | null> {
   }
   return newest;
 }
+
+// --- 站点级最近位置 ---
+//
+// 一个文档站常被切成很多"页面"（docsify 用 #/chapter8 区分章节，
+// 每章一个 pageKey）。只按页面存的话，从站点根进来时什么都读不到，
+// 用户读到 8.2.1 再输入域名，会被扔回首页。
+//
+// 所以额外按域名存一份"最近读到哪"，站点根上据此提示。
+// 只提示不自动跳：从域名进来时自动跳走可能违背用户意图
+// （他可能就是想看首页），而提示把决定权留给他。
+
+/** 站点级记录的键前缀，后面接域名 */
+const SITE_PREFIX = 'lal:site:';
+/** 站点记录的有效期。超过就不提示，避免半年后被弹到旧位置 */
+const SITE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export type SiteRecent = {
+  anchor: Anchor;
+  savedAt: number;
+  /** 上次阅读的完整 URL，点击提示时跳到这里 */
+  href: string;
+};
+
+/** 站点键：按域名（协议 + 主机 + 端口）划分 */
+function siteKey(href: string): string {
+  const u = new URL(href);
+  return `${SITE_PREFIX}${u.origin}`;
+}
+
+/** 记下"这个站点最近读到哪"。滚动采样与卸载时调用 */
+export async function saveSiteRecent(href: string, recent: SiteRecent): Promise<void> {
+  const area = mainArea();
+  if (!area) return;
+  try {
+    await area.set({ [siteKey(href)]: recent });
+  } catch (err) {
+    console.debug('[look-again-later] 站点记录写入失败', err);
+  }
+}
+
+/**
+ * 读这个站点最近读到哪。
+ * 返回 null 的情况：没有记录、记录过期、记录就来自当前页。
+ * 最后一条很重要——否则当前页会给自己弹一个"上次读到"的提示。
+ */
+export async function loadSiteRecent(href: string): Promise<SiteRecent | null> {
+  const area = mainArea();
+  if (!area) return null;
+  try {
+    const key = siteKey(href);
+    const got = await area.get(key);
+    const raw = got?.[key] as SiteRecent | undefined;
+    if (!raw || typeof raw.savedAt !== 'number' || !raw.anchor || !raw.href) return null;
+    if (Date.now() - raw.savedAt > SITE_TTL_MS) return null;
+    // 记录来自当前页：不提示自己
+    if (raw.href === href) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}

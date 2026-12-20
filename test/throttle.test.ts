@@ -53,54 +53,63 @@ beforeEach(() => {
 });
 
 describe('滚动采样节流', () => {
-  it('滚动时写入 chrome.storage.local，键带页面前缀', async () => {
+  it('滚动时写入 chrome.storage.local：页面记录 + 站点记录', async () => {
     const keys = collectKeys(() => {});
     await import('../src/content');
 
     window.dispatchEvent(new Event('scroll'));
 
-    expect(keys.length).toBeGreaterThan(0);
-    expect(keys[0]).toMatch(/^lal:m:/);
+    // 页面记录用于本页恢复，站点记录用于从域名进来时的跨章节提示
+    expect(keys.some(k => k.startsWith('lal:m:'))).toBe(true);
+    expect(keys.some(k => k.startsWith('lal:site:'))).toBe(true);
   });
 
   it('节流窗口内的连续滚动不重复写', async () => {
-    let count = 0;
-    collectKeys(() => { count++; });
+    let pageWrites = 0;
+    collectKeys(items => {
+      if (Object.keys(items).some(k => k.startsWith('lal:m:'))) pageWrites++;
+    });
     await import('../src/content');
 
     window.dispatchEvent(new Event('scroll'));
-    const afterFirst = count;
+    const afterFirst = pageWrites;
     expect(afterFirst).toBeGreaterThan(0);
 
     for (let i = 0; i < 5; i++) window.dispatchEvent(new Event('scroll'));
-    expect(count).toBe(afterFirst);
+    expect(pageWrites).toBe(afterFirst);
   });
 
   it('窗口末尾的尾部采样会补写一次', async () => {
-    let count = 0;
-    collectKeys(() => { count++; });
+    // 每次采样会写两个键（页面记录 + 站点记录），
+    // 所以这里数"页面记录"的次数，而不是 set 的调用次数。
+    let pageWrites = 0;
+    collectKeys(items => {
+      if (Object.keys(items).some(k => k.startsWith('lal:m:'))) pageWrites++;
+    });
     await import('../src/content');
 
     window.dispatchEvent(new Event('scroll'));
-    const afterFirst = count;
+    const afterFirst = pageWrites;
 
     for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('scroll'));
     await vi.advanceTimersByTimeAsync(600);
 
-    expect(count).toBe(afterFirst + 1);
+    expect(pageWrites).toBe(afterFirst + 1);
   });
 
   it('窗口过后再滚动会立刻写', async () => {
-    let count = 0;
-    collectKeys(() => { count++; });
+    let pageWrites = 0;
+    collectKeys(items => {
+      if (Object.keys(items).some(k => k.startsWith('lal:m:'))) pageWrites++;
+    });
     await import('../src/content');
 
     window.dispatchEvent(new Event('scroll'));
-    const first = count;
+    const first = pageWrites;
     await vi.advanceTimersByTimeAsync(600);
     window.dispatchEvent(new Event('scroll'));
 
-    expect(count).toBeGreaterThan(first);
+    expect(pageWrites).toBeGreaterThan(first);
   });
 
   it('visibilitychange 到 hidden 时同步写 localStorage', async () => {

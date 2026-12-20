@@ -71,7 +71,7 @@ function showCue(top: number, height: number): void {
 }
 
 /** 右下角提示：上次读到哪，点击才跳过去 */
-function showHint(anchor: Anchor, onJump: () => void): void {
+export function showHint(anchor: Anchor, onJump: () => void): void {
   ensureStyle();
   document.querySelector(`.${HINT_CLASS}`)?.remove();
 
