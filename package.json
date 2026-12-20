@@ -14,7 +14,8 @@
     "verify:harness": "npm run build && PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-harness.mjs",
     "verify:metrics": "npm run build && PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-metrics.mjs",
     "verify:hint-click": "npm run build && PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-hint-click.mjs",
-    "verify:real-site": "npm run build && PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-real-site.mjs"
+    "verify:real-site": "npm run build && PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-real-site.mjs",
+    "verify:cross-chapter": "npm run build && PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-cross-chapter.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",
