@@ -3,12 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && ENTRY=content vite build && ENTRY=probe vite build --emptyOutDir false",
+    "build": "tsc --noEmit && ENTRY=content vite build && ENTRY=probe vite build --emptyOutDir false && vite build --config vite.metrics.config.ts",
     "test": "vitest run",
     "test:browser": "PLAYWRIGHT_BROWSERS_PATH=.playwright vitest run --config vitest.browser.config.ts",
     "verify": "npm run build && npm test && npm run test:browser",
     "verify:storage": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-storage.mjs",
-    "verify:restore": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-restore.mjs"
+    "verify:restore": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-restore.mjs",
+    "harness": "vite --config vite.harness.config.ts",
+    "harness:build": "vite build --config vite.harness.config.ts",
+    "verify:harness": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-harness.mjs",
+    "verify:metrics": "PLAYWRIGHT_BROWSERS_PATH=.playwright node scripts/verify-metrics.mjs"
   },
   "devDependencies": {
     "@types/chrome": "^0.3.10",

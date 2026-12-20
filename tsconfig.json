@@ -13,5 +13,5 @@
     "verbatimModuleSyntax": true,
     "types": ["chrome", "node"]
   },
-  "include": ["src", "test", "vite.config.ts", "vitest.config.ts", "vitest.browser.config.ts"]
+  "include": ["src", "test", "harness", "vite.config.ts", "vite.harness.config.ts", "vitest.config.ts", "vitest.browser.config.ts"]
 }

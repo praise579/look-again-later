@@ -124,7 +124,21 @@ type Anchor = {
 
 对照页 + 埋点。
 
-**验收**：对照页含三种破坏场景与 `overflow:auto` 容器；2×2 变体（恢复 vs 不恢复 × 加/不加前文片段）**只在此页实现**，生产 content script 不含前文片段代码；扩展把每次恢复的再定向时间写入 `localStorage`，附只读展示页。
+**验收**：`npm run verify:harness`（13 项）与 `npm run verify:metrics`（6 项）全绿。
+
+- 对照页含**五种场景**：普通文档流、`overflow:auto` 容器、上方内容晚到、视口变窄、字号变大。后三种对应 `feat/02` 验收里的三种破坏。
+- 2×2 变体（恢复 vs 不恢复 × 加/不加前文片段）**只在此页实现**，生产 content script 不含前文片段代码。
+- 再定向时间写入 `chrome.storage.local`（不是 `localStorage`：后者按 origin 隔离，读不同文档站的数据要分别打开那些站，没法在一个展示页里聚合）。
+- 指标页作为扩展的 `options_page` 打包进 `dist/`，在 `chrome-extension://` 协议下读取真实样本。
+
+**实现中确认的事实**：
+
+- **扩展内页面必须有入口**。manifest 里没有 `options_page`/`action` 时，`dist/metrics.html` 打不开，"只读展示页"这条验收不成立。用 `options_page` 是 MV3 里最简的方式。
+- **未打包扩展的 id 由目录路径确定性派生**：`sha256(绝对路径)` 前 32 个 hex 字符映射到 `a-p`。本扩展没有 service worker，`Target.getTargets` 里找不到 `chrome-extension://` target，只能靠这条规则推。
+- **对照页的两份容器不能同时渲染**：会产生重复 `id`，`getElementById` 命中隐藏那份，取点与恢复都错。只渲染活动容器。
+- **验证必须检查可见性**，不能只数 DOM 节点。`.scroller-mode .doc { display: none }` 曾把 `#scroller-doc`（也带 `.doc` 类）一起隐藏，整页空白而测试全绿。改为断言 `getBoundingClientRect().height > 0` 后立刻抓到。
+- **删失要挂两个事件**：`pagehide` 与 `visibilitychange→hidden`。iOS 上 `pagehide` 可能完全不发。
+- **`pointerdown` 不算主动滚动**：鼠标点击正文或复制文字会提前结束测量，`ttr` 偏小。只认滚轮、键盘、触控。
 
 ## 验证站点
 

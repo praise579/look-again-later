@@ -1,4 +1,5 @@
 import { anchorAt, pageKey, SAMPLE_RATIO } from './anchor';
+import { beginReorientMeasure } from './metrics';
 import { restore, takeOverScrollRestoration } from './restore';
 import { loadSaved, saveMain, saveRescue, type Saved } from './store';
 
@@ -80,9 +81,21 @@ function rescue(source: 'pagehide' | 'hidden'): void {
  * 恢复当前页面的阅读位置。
  * 每次 SPA 路由变化都要重新做一遍：URL 变了就是另一篇文档。
  */
+// 当前进行中的再定向测量。SPA 换页时要丢弃旧的，避免记到错误页上。
+let cancelMeasure: (() => void) | null = null;
+
 function restoreCurrent(): void {
-  void restore(currentPageKey()).then(result => {
-    if (result !== 'skipped') void publishSaved();
+  const key = currentPageKey();
+  void restore(key).then(result => {
+    // skipped 表示压根没有已存位置或 hash 优先，不是"恢复失败"，
+    // 这种情况下没有"重新定向"可言，不测量。
+    if (result === 'skipped') return;
+
+    void publishSaved();
+    // restored 与 hinted 都测量：规格的起点是"恢复动作完成，
+    // 或判定恢复失败"——失败时用户同样要花时间重新定向。
+    cancelMeasure?.();
+    cancelMeasure = beginReorientMeasure(key);
   });
 }
 
@@ -101,6 +114,10 @@ function watchRouteChanges(): void {
   const onRouteChange = () => {
     const key = currentPageKey();
     if (key === lastKey) return;
+
+    // 换页了，上一页的测量不再有效
+    cancelMeasure?.();
+    cancelMeasure = null;
 
     // 先用旧键把当前位置存下来，再切到新键去恢复。
     // 顺序反了会把旧页的锚点写进新页的键。

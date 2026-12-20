@@ -4,6 +4,7 @@
 .npm-cache/
 .playwright/
 .vitest/
+dist-harness/
 dist/
 images/
 node_modules/

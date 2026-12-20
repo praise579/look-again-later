@@ -28,5 +28,6 @@
       "run_at": "document_start",
       "world": "MAIN"
     }
-  ]
+  ],
+  "options_page": "metrics.html"
 }

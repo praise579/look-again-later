@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Look Again Later — 指标</title>
+<style>
+  :root { --fg: #1a1a1a; --muted: #666; --line: #e2e2e2; --accent: #2b6cb0; --bg: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6e6e6; --muted: #9aa0a6; --line: #2c3036; --bg: #16181c; --accent: #63b3ed; }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 28px 20px 60px;
+    font: 14px/1.6 system-ui, -apple-system, sans-serif;
+    color: var(--fg); background: var(--bg);
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 13px; }
+  .cards { display: flex; gap: 12px; flex-wrap: wrap; margin: 0 0 24px; }
+  .card {
+    flex: 1 1 160px; padding: 14px 16px;
+    border: 1px solid var(--line); border-radius: 10px;
+  }
+  .card .k { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .card .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .card .u { font-size: 13px; color: var(--muted); font-weight: 400; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  td.num { font-variant-numeric: tabular-nums; }
+  .empty { color: var(--muted); padding: 24px 0; }
+  button {
+    font: inherit; font-size: 13px; padding: 6px 12px;
+    border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--fg); cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  .hint { color: var(--muted); font-size: 12px; margin: 20px 0 0; }
+  .censored { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>再定向时间</h1>
+  <p class="sub">
+    从恢复完成到首次主动滚动的耗时。这是本项目唯一的成功指标（见 GLOSSARY.md）。
+    删失样本（恢复后没滚动就离开）保留在表里，不计入中位数。
+  </p>
+
+  <div class="cards">
+    <div class="card"><p class="k">样本数</p><p class="v" id="count">—</p></div>
+    <div class="card"><p class="k">中位数</p><p class="v" id="median">—<span class="u"> ms</span></p></div>
+    <div class="card"><p class="k">删失</p><p class="v" id="censored">—</p></div>
+  </div>
+
+  <div id="table"></div>
+
+  <p class="hint">
+    数据存在 <code>chrome.storage.local</code> 的 <code>lal:metrics</code> 键下，
+    最多保留 200 条。用扩展的「检查视图」打开本页才能读到。
+  </p>
+  <p><button id="clear">清空样本</button></p>
+</div>
+<script type="module" src="./metrics-page.ts"></script>
+</body>
+</html>
